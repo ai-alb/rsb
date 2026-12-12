@@ -2,7 +2,9 @@
 
 mod epub;
 mod fonts;
+mod pictures;
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -27,13 +29,19 @@ struct App {
     opened: u32,
     message: Option<(String, Instant)>,
     cjk_loaded: bool,
-    /// Body text size before rounding (Ctrl + wheel).
+    /// Page zoom (Ctrl + wheel), stored as the body text size before rounding.
     size: f32,
     /// First block on screen.
     top: usize,
     /// Block to bring back to the top after a re-layout.
     restore: Option<usize>,
+    /// Decoded pictures; None = could not be decoded.
+    textures: Textures,
 }
+
+type Textures = HashMap<usize, Option<egui::TextureHandle>>;
+/// Above this many textures, those off screen are dropped.
+const TEXTURE_KEEP: usize = 24;
 
 impl App {
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
@@ -52,6 +60,7 @@ impl App {
                 self.opened = self.opened.wrapping_add(1);
                 self.top = 0;
                 self.restore = None;
+                self.textures.clear();
                 self.book = Some(book);
             }
             Err(e) => self.message = Some((e, Instant::now())),
@@ -61,13 +70,23 @@ impl App {
 
 /// Lays out only the blocks near the screen; the others reserve their height.
 /// Returns the first block on screen.
-fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], body: f32, restore: Option<usize>) -> usize {
+fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>) -> usize {
     let width = ui.available_width();
     let clip = ui.clip_rect();
+    let zoom = body / BODY_SIZE;
     let mut first = None;
-    for (i, (block, height)) in blocks.iter().zip(heights.iter_mut()).enumerate() {
+    let mut used = HashSet::new();
+    for (i, (block, height)) in book.blocks.iter().zip(heights.iter_mut()).enumerate() {
         let size = if block.heading { (body * 4.0 / 3.0).round() } else { body };
-        let guess = if *height > 0.0 {
+        // Pictures: natural size times zoom, never wider than the column.
+        let shown = block.picture.map(|n| {
+            let p = &book.pictures[n];
+            let w = (p.width as f32 * zoom).min(width);
+            (n, egui::vec2(w, p.height as f32 * w / p.width as f32))
+        });
+        let guess = if let Some((_, s)) = shown {
+            s.y
+        } else if *height > 0.0 {
             *height
         } else {
             let per_line = (width / (size * 0.5)).max(1.0);
@@ -77,7 +96,23 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], b
             ui.add_space(body * CHAPTER_GAP);
         }
         let top = ui.cursor().top();
-        let rect = if top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0 {
+        let near = top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0;
+        let rect = if !near {
+            ui.allocate_space(egui::vec2(width, guess)).1
+        } else if let Some((n, s)) = shown {
+            used.insert(n);
+            let texture = textures.entry(n).or_insert_with(|| {
+                let image = pictures::decode(&book.pictures[n].data)?;
+                Some(ui.ctx().load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR))
+            });
+            match texture {
+                Some(t) => {
+                    let image = egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), s));
+                    ui.vertical_centered(|ui| ui.add(image)).response.rect
+                }
+                None => ui.allocate_space(egui::vec2(width, guess)).1,
+            }
+        } else {
             let mut text = egui::RichText::new(&block.text).size(size);
             if block.heading {
                 text = text.strong();
@@ -85,8 +120,6 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], b
             let rect = ui.add(egui::Label::new(text).wrap()).rect;
             *height = rect.height();
             rect
-        } else {
-            ui.allocate_space(egui::vec2(width, guess)).1
         };
         if first.is_none() && rect.bottom() > clip.top() + 1.0 {
             first = Some(i);
@@ -94,6 +127,9 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], b
         if restore == Some(i) {
             ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
+    }
+    if textures.len() > TEXTURE_KEEP {
+        textures.retain(|n, _| used.contains(n));
     }
     first.unwrap_or(0)
 }
@@ -129,7 +165,8 @@ impl eframe::App for App {
                 return;
             };
             egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).show(ui, |ui| {
-                let width = ui.available_width().min(COLUMN);
+                // Page zoom: the column grows with the text, up to the window width.
+                let width = (COLUMN * self.size.round() / BODY_SIZE).min(ui.available_width());
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
@@ -143,7 +180,7 @@ impl eframe::App for App {
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = body * 0.6;
-                        let first = show_blocks(ui, &book.blocks, &mut self.heights, body, restore);
+                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;

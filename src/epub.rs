@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::pictures::{self, Picture};
+
 /// Largest single unpacked entry accepted.
 const MAX_ENTRY: usize = 32 << 20;
 
@@ -10,11 +12,14 @@ pub struct Block {
     pub heading: bool,
     /// First block of a spine file.
     pub chapter_start: bool,
+    /// Index into `Book::pictures`; `text` is then empty.
+    pub picture: Option<usize>,
 }
 
 pub struct Book {
     pub title: String,
     pub blocks: Vec<Block>,
+    pub pictures: Vec<Picture>,
     /// Chapters that could not be read or parsed.
     pub failed: usize,
 }
@@ -67,6 +72,10 @@ impl<'a> Zip<'a> {
     }
 
     fn text(&self, name: &str) -> Option<String> {
+        self.bytes(name).map(|b| decode(&b))
+    }
+
+    fn bytes(&self, name: &str) -> Option<Vec<u8>> {
         let e = self.entries.get(name)?;
         if !self.data.get(e.offset..)?.starts_with(b"PK\x03\x04") {
             return None;
@@ -79,7 +88,7 @@ impl<'a> Zip<'a> {
             8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, MAX_ENTRY).ok()?,
             _ => return None,
         };
-        Some(decode(&bytes))
+        Some(bytes)
     }
 }
 
@@ -137,13 +146,13 @@ fn resolve(base: &str, href: &str) -> String {
 fn flush(text: &mut String, heading: bool, out: &mut Vec<Block>) {
     let t = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if !t.is_empty() {
-        out.push(Block { text: t.to_owned(), heading, chapter_start: false });
+        out.push(Block { text: t.to_owned(), heading, chapter_start: false, picture: None });
     }
     text.clear();
 }
 
 /// Document-order walk without recursion (a deeply nested file must not overflow the stack).
-fn blocks(body: roxmltree::Node, out: &mut Vec<Block>) {
+fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str) -> Option<usize>) {
     use roxmltree::NodeType;
     let mut text = String::new();
     let mut heading = false;
@@ -163,6 +172,23 @@ fn blocks(body: roxmltree::Node, out: &mut Vec<Block>) {
                 let name = node.tag_name().name();
                 if matches!(name, "script" | "style") {
                     continue;
+                }
+                // <img src>, and <image href> inside SVG (common for covers).
+                if matches!(name, "img" | "image") && !closing {
+                    let src = node
+                        .attribute("src")
+                        .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
+                        .or_else(|| node.attribute("href"));
+                    flush(&mut text, heading, out);
+                    match src.and_then(|s| load(s)) {
+                        Some(i) => out.push(Block { text: String::new(), heading: false, chapter_start: false, picture: Some(i) }),
+                        None => {
+                            if let Some(alt) = node.attribute("alt").filter(|a| !a.trim().is_empty()) {
+                                text.push_str(&format!("[image: {}]", alt.trim()));
+                                flush(&mut text, false, out);
+                            }
+                        }
+                    }
                 }
                 let is_heading = matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
                 let is_block = is_heading
@@ -212,19 +238,30 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
         .collect();
 
-    let mut book = Book { title, blocks: Vec::new(), failed: 0 };
+    let mut book = Book { title, blocks: Vec::new(), pictures: Vec::new(), failed: 0 };
+    // Zip path -> picture index, so a repeated picture is stored once.
+    let mut seen: HashMap<String, Option<usize>> = HashMap::new();
     for item in opf.descendants().filter(|n| n.tag_name().name() == "itemref") {
-        let chapter = item
-            .attribute("idref")
-            .and_then(|id| manifest.get(id))
-            .and_then(|href| zip.text(&resolve(base, href)))
+        let path = item.attribute("idref").and_then(|id| manifest.get(id)).map(|href| resolve(base, href));
+        let chapter = path
+            .as_deref()
+            .and_then(|p| zip.text(p))
             // XHTML 1.1 files use this entity without defining it in the file.
             .map(|x| x.replace("&nbsp;", "&#160;"));
+        let dir = path.as_deref().and_then(|p| p.rsplit_once('/')).map_or("", |(d, _)| d);
         match chapter.as_deref().and_then(parse) {
             Some(doc) => {
                 if let Some(body) = doc.descendants().find(|n| n.tag_name().name() == "body") {
                     let start = book.blocks.len();
-                    blocks(body, &mut book.blocks);
+                    let pictures = &mut book.pictures;
+                    blocks(body, &mut book.blocks, &mut |src| {
+                        let file = resolve(dir, src);
+                        *seen.entry(file).or_insert_with_key(|file| {
+                            let picture = pictures::probe(zip.bytes(file)?)?;
+                            pictures.push(picture);
+                            Some(pictures.len() - 1)
+                        })
+                    });
                     if let Some(first) = book.blocks.get_mut(start) {
                         first.chapter_start = true;
                     }
@@ -234,7 +271,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         }
     }
     if book.blocks.is_empty() {
-        return Err("No readable text in this book.");
+        return Err("Nothing readable in this book.");
     }
     Ok(book)
 }

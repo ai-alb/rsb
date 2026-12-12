@@ -1,6 +1,6 @@
 [package]
 name = "rsbook"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.87"
 
@@ -13,6 +13,8 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu_no_defa
 wgpu = { version = "30", default-features = false, features = ["dx12", "parking_lot"] } # DX12 backend only (main.rs)
 roxmltree = "0.21"
 miniz_oxide = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] } # no `jpeg`: JPEG goes through jpeg-decoder
+jpeg-decoder = { version = "0.3", default-features = false }
 
 [profile.release]
 lto = true

@@ -1,3 +1,3 @@
-# v0.5
-- Text uses Segoe UI.
-- Gap between chapters.
+# v0.6
+- JPEG and PNG pictures show.
+- Ctrl + wheel zooms the page (text, column, pictures), not only the font.

@@ -1,4 +1,4 @@
-//! Fonts from the Windows fonts folder: Segoe UI for text; Noto Sans CJK only when a book needs it.
+//! Fonts from the Windows fonts folder: Segoe UI for text; symbol fonts behind it; Noto Sans CJK only when a book needs it.
 //! No other system fallback for CJK (design decision).
 
 use std::path::PathBuf;
@@ -13,6 +13,9 @@ const FILES: [&str; 4] = [
     "NotoSansKR-Regular.otf",
 ];
 
+/// Symbols (arrows, ornaments, dingbats) missing in Segoe UI; tried in this order.
+const SYMBOLS: [&str; 3] = ["NotoSansSymbols2-Regular.ttf", "NotoSansSymbols-Regular.ttf", "seguisym.ttf"];
+
 pub fn needs_cjk(text: &str) -> bool {
     text.chars().any(|c| {
         matches!(c,
@@ -25,8 +28,8 @@ pub fn needs_cjk(text: &str) -> bool {
     })
 }
 
-/// Segoe UI (Windows system font) first, egui's own fonts behind it, then the Noto
-/// CJK files if asked for. Missing files are skipped. True if a CJK file was added.
+/// Segoe UI (Windows system font) first, egui's own fonts behind it, then the symbol
+/// fonts, then the Noto CJK files if asked for. Missing files are skipped. True if a CJK file was added.
 pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
     let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
     let mut fonts = egui::FontDefinitions::default();
@@ -42,6 +45,9 @@ pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
         true
     };
     add("segoeui.ttf", true);
+    for file in SYMBOLS {
+        add(file, false);
+    }
     let mut found = false;
     if cjk {
         for file in FILES {

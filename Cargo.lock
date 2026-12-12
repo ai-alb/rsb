@@ -535,6 +535,7 @@ dependencies = [
  "bytemuck",
  "ecolor",
  "emath",
+ "epaint_default_fonts",
  "font-types",
  "harfrust",
  "log",
@@ -549,6 +550,12 @@ dependencies = [
  "unicode-segmentation",
  "vello_cpu",
 ]
+
+[[package]]
+name = "epaint_default_fonts"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0ae6efb3ef44405ea764cb736c6886414b9b9dc4cc0ffb6fb0fb68dbc42da64"
 
 [[package]]
 name = "equivalent"
@@ -1737,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "rsbook"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "miniz_oxide 0.9.1",

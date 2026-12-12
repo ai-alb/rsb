@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod epub;
+mod fonts;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ struct App {
     /// Changes per opened book, so the new one starts at the top.
     opened: u32,
     message: Option<(String, Instant)>,
+    cjk_loaded: bool,
 }
 
 impl App {
@@ -30,6 +32,9 @@ impl App {
             .and_then(|data| epub::open(&data).map_err(str::to_owned));
         match result {
             Ok(book) => {
+                if !self.cjk_loaded && (fonts::needs_cjk(&book.title) || book.blocks.iter().any(|b| fonts::needs_cjk(&b.text))) {
+                    self.cjk_loaded = fonts::load_cjk(ctx);
+                }
                 let title = if book.title.is_empty() { "rsbk".to_owned() } else { format!("{} - rsbk", book.title) };
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                 self.message = (book.failed > 0).then(|| (format!("{} chapter(s) could not be read.", book.failed), Instant::now()));

@@ -12,6 +12,8 @@ const BODY_SIZE: f32 = 18.0;
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
 /// Points per wheel notch (egui default 40 felt slow).
 const WHEEL_STEP: f32 = 120.0;
+/// Extra space before a chapter, in text sizes.
+const CHAPTER_GAP: f32 = 4.0;
 const COLUMN: f32 = 700.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
@@ -41,7 +43,7 @@ impl App {
         match result {
             Ok(book) => {
                 if !self.cjk_loaded && (fonts::needs_cjk(&book.title) || book.blocks.iter().any(|b| fonts::needs_cjk(&b.text))) {
-                    self.cjk_loaded = fonts::load_cjk(ctx);
+                    self.cjk_loaded = fonts::load(ctx, true);
                 }
                 let title = if book.title.is_empty() { "rsbk".to_owned() } else { format!("{} - rsbk", book.title) };
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -71,6 +73,9 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], b
             let per_line = (width / (size * 0.5)).max(1.0);
             (block.text.len() as f32 / per_line).ceil().max(1.0) * size * 1.3
         };
+        if block.chapter_start && i > 0 {
+            ui.add_space(body * CHAPTER_GAP);
+        }
         let top = ui.cursor().top();
         let rect = if top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0 {
             let mut text = egui::RichText::new(&block.text).size(size);
@@ -171,6 +176,7 @@ fn main() -> eframe::Result {
                 // Ctrl + wheel: about 1.2x per notch at the step above.
                 o.input_options.scroll_zoom_speed = 1.0 / 600.0;
             });
+            fonts::load(&cc.egui_ctx, false);
             let mut app = App { size: BODY_SIZE, ..App::default() };
             // "Open with" / file dragged onto the exe.
             if let Some(path) = std::env::args_os().nth(1) {

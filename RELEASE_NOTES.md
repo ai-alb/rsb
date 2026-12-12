@@ -1,3 +1,3 @@
-# v0.4
-- Faster wheel scrolling.
-- Ctrl + wheel changes text size.
+# v0.5
+- Text uses Segoe UI.
+- Gap between chapters.

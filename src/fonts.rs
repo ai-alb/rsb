@@ -1,5 +1,5 @@
-//! CJK fallback: Noto Sans CJK from the Windows fonts folder, loaded only when a book needs it.
-//! No other system fallback (design decision); missing files are skipped silently.
+//! Fonts from the Windows fonts folder: Segoe UI for text; Noto Sans CJK only when a book needs it.
+//! No other system fallback for CJK (design decision).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,21 +25,29 @@ pub fn needs_cjk(text: &str) -> bool {
     })
 }
 
-/// Adds the installed Noto files behind egui's own fonts. False if none was found.
-pub fn load_cjk(ctx: &egui::Context) -> bool {
+/// Segoe UI (Windows system font) first, egui's own fonts behind it, then the Noto
+/// CJK files if asked for. Missing files are skipped. True if a CJK file was added.
+pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
     let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
     let mut fonts = egui::FontDefinitions::default();
-    let mut found = false;
-    for file in FILES {
-        let Ok(bytes) = std::fs::read(dir.join(file)) else { continue };
+    let mut add = |file: &str, first: bool| {
+        let Ok(bytes) = std::fs::read(dir.join(file)) else { return false };
         fonts.font_data.insert(file.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.entry(family).or_default().push(file.to_owned());
+        let list = fonts.families.entry(egui::FontFamily::Proportional).or_default();
+        if first {
+            list.insert(0, file.to_owned());
+        } else {
+            list.push(file.to_owned());
         }
-        found = true;
+        true
+    };
+    add("segoeui.ttf", true);
+    let mut found = false;
+    if cjk {
+        for file in FILES {
+            found |= add(file, false);
+        }
     }
-    if found {
-        ctx.set_fonts(fonts);
-    }
+    ctx.set_fonts(fonts);
     found
 }

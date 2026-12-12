@@ -8,6 +8,8 @@ const MAX_ENTRY: usize = 32 << 20;
 pub struct Block {
     pub text: String,
     pub heading: bool,
+    /// First block of a spine file.
+    pub chapter_start: bool,
 }
 
 pub struct Book {
@@ -135,7 +137,7 @@ fn resolve(base: &str, href: &str) -> String {
 fn flush(text: &mut String, heading: bool, out: &mut Vec<Block>) {
     let t = text.trim_matches(|c: char| c.is_ascii_whitespace());
     if !t.is_empty() {
-        out.push(Block { text: t.to_owned(), heading });
+        out.push(Block { text: t.to_owned(), heading, chapter_start: false });
     }
     text.clear();
 }
@@ -221,7 +223,11 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         match chapter.as_deref().and_then(parse) {
             Some(doc) => {
                 if let Some(body) = doc.descendants().find(|n| n.tag_name().name() == "body") {
+                    let start = book.blocks.len();
                     blocks(body, &mut book.blocks);
+                    if let Some(first) = book.blocks.get_mut(start) {
+                        first.chapter_start = true;
+                    }
                 }
             }
             None => book.failed += 1,

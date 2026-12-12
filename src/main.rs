@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 const BODY_SIZE: f32 = 18.0;
-const HEADING_SIZE: f32 = 24.0;
+const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
+/// Points per wheel notch (egui default 40 felt slow).
+const WHEEL_STEP: f32 = 120.0;
 const COLUMN: f32 = 700.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
@@ -23,6 +25,12 @@ struct App {
     opened: u32,
     message: Option<(String, Instant)>,
     cjk_loaded: bool,
+    /// Body text size before rounding (Ctrl + wheel).
+    size: f32,
+    /// First block on screen.
+    top: usize,
+    /// Block to bring back to the top after a re-layout.
+    restore: Option<usize>,
 }
 
 impl App {
@@ -40,6 +48,8 @@ impl App {
                 self.message = (book.failed > 0).then(|| (format!("{} chapter(s) could not be read.", book.failed), Instant::now()));
                 self.heights = vec![0.0; book.blocks.len()];
                 self.opened = self.opened.wrapping_add(1);
+                self.top = 0;
+                self.restore = None;
                 self.book = Some(book);
             }
             Err(e) => self.message = Some((e, Instant::now())),
@@ -48,11 +58,13 @@ impl App {
 }
 
 /// Lays out only the blocks near the screen; the others reserve their height.
-fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32]) {
+/// Returns the first block on screen.
+fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32], body: f32, restore: Option<usize>) -> usize {
     let width = ui.available_width();
     let clip = ui.clip_rect();
-    for (block, height) in blocks.iter().zip(heights.iter_mut()) {
-        let size = if block.heading { HEADING_SIZE } else { BODY_SIZE };
+    let mut first = None;
+    for (i, (block, height)) in blocks.iter().zip(heights.iter_mut()).enumerate() {
+        let size = if block.heading { (body * 4.0 / 3.0).round() } else { body };
         let guess = if *height > 0.0 {
             *height
         } else {
@@ -60,16 +72,25 @@ fn show_blocks(ui: &mut egui::Ui, blocks: &[epub::Block], heights: &mut [f32]) {
             (block.text.len() as f32 / per_line).ceil().max(1.0) * size * 1.3
         };
         let top = ui.cursor().top();
-        if top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0 {
+        let rect = if top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0 {
             let mut text = egui::RichText::new(&block.text).size(size);
             if block.heading {
                 text = text.strong();
             }
-            *height = ui.add(egui::Label::new(text).wrap()).rect.height();
+            let rect = ui.add(egui::Label::new(text).wrap()).rect;
+            *height = rect.height();
+            rect
         } else {
-            ui.allocate_space(egui::vec2(width, guess));
+            ui.allocate_space(egui::vec2(width, guess)).1
+        };
+        if first.is_none() && rect.bottom() > clip.top() + 1.0 {
+            first = Some(i);
+        }
+        if restore == Some(i) {
+            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
     }
+    first.unwrap_or(0)
 }
 
 impl eframe::App for App {
@@ -78,6 +99,15 @@ impl eframe::App for App {
         if let Some(path) = dropped {
             let ctx = ui.ctx().clone();
             self.open(&ctx, &path);
+        }
+        let zoom = ui.input(|i| i.zoom_delta());
+        if zoom != 1.0 && self.book.is_some() {
+            let before = self.size.round();
+            self.size = (self.size * zoom).clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end());
+            if self.size.round() != before {
+                self.heights.fill(0.0);
+                self.restore = Some(self.top);
+            }
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
@@ -98,14 +128,21 @@ impl eframe::App for App {
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
+                    self.restore = Some(self.top);
                 }
+                let body = self.size.round();
+                let restore = self.restore.take();
                 let margin = (ui.available_width() - width) / 2.0;
                 ui.horizontal_top(|ui| {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = BODY_SIZE * 0.6;
-                        show_blocks(ui, &book.blocks, &mut self.heights);
+                        ui.spacing_mut().item_spacing.y = body * 0.6;
+                        let first = show_blocks(ui, &book.blocks, &mut self.heights, body, restore);
+                        // In a restore frame the view has not moved yet: keep the old value.
+                        if restore.is_none() {
+                            self.top = first;
+                        }
                     });
                 });
             });
@@ -129,7 +166,12 @@ fn main() -> eframe::Result {
         "rsbk",
         opts,
         Box::new(|cc| {
-            let mut app = App::default();
+            cc.egui_ctx.options_mut(|o| {
+                o.input_options.line_scroll_speed = WHEEL_STEP;
+                // Ctrl + wheel: about 1.2x per notch at the step above.
+                o.input_options.scroll_zoom_speed = 1.0 / 600.0;
+            });
+            let mut app = App { size: BODY_SIZE, ..App::default() };
             // "Open with" / file dragged onto the exe.
             if let Some(path) = std::env::args_os().nth(1) {
                 app.open(&cc.egui_ctx, Path::new(&path));

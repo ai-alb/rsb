@@ -1,0 +1,18 @@
+[package]
+name = "rsbook"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+
+[[bin]]
+name = "rsbk"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "clipboard"] }
+wgpu = { version = "30", default-features = false, features = ["dx12", "parking_lot"] } # DX12 backend only (main.rs)
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3

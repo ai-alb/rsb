@@ -15,7 +15,7 @@ const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
 /// Points per wheel notch (egui default 40 felt slow).
 const WHEEL_STEP: f32 = 120.0;
 /// Extra space before a chapter, in text sizes.
-const CHAPTER_GAP: f32 = 4.0;
+const CHAPTER_GAP: f32 = 8.0;
 const COLUMN: f32 = 700.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 

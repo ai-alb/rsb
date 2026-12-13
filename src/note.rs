@@ -67,9 +67,16 @@ fn is_mark(text: &str) -> bool {
     (1..=4).contains(&body.chars().count()) && body.chars().all(|c| c.is_ascii_digit())
 }
 
+/// Variation selectors, zero width space and joiners, byte order mark.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+}
+
 /// The mark that points back from a note to the text (html `FN_BACK`): a number, a symbol, a letter, an arrow, "back".
 fn is_back(text: &str) -> bool {
-    let t = bare(text);
+    // Books put invisible characters after the arrow (U+FE0E: "show as text, not as emoji"): they do not count.
+    let seen: String = text.chars().filter(|&c| !is_invisible(c)).collect();
+    let t = bare(&seen);
     let n = t.chars().count();
     if n == 0 {
         return false;

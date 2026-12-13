@@ -30,14 +30,14 @@ const INTRO: &[&str] = &["in", "since", "until", "by", "during", "from", "before
 const NO_COMMA: &[&str] = &["to", "and", "or", "onwards", "onward", "on", "through", "till", "until", "alone", "only", "as", "ad", "bc", "bce", "ce", "of", "which", "that", "when"];
 
 /// The text with a comma after a time that opens a sentence (`In 2005-2010 prices rose` is `In 2005 to 2010, prices rose`), as a
-/// reader pauses there. Only `in`, `since`, ... then a year or two (`2005 to 2010`) then a word. Not in the html.
+/// reader pauses there. Only `in`, `since`, ... at a sentence start or after `:` `;`, then a year or two (`2005 to 2010`), then a word. Not in the html.
 pub fn comma_after_intro(text: &str) -> String {
     let mut words: Vec<String> = text.split(' ').map(str::to_owned).collect();
     let year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) && (1000..=2999).contains(&w.parse::<u32>().unwrap_or(0));
     let mut start = true;
     for i in 0..words.len() {
         let was_start = start;
-        start = words[i].trim_end_matches(['"', '\'', ')', '\u{201D}', '\u{2019}']).ends_with(['.', '!', '?', '\u{2026}']);
+        start = words[i].trim_end_matches(['"', '\'', ')', '\u{201D}', '\u{2019}']).ends_with(['.', '!', '?', ':', ';', '\u{2026}']);
         let first = words[i].trim_start_matches(['"', '\'', '(', '\u{201C}', '\u{2018}']).to_lowercase();
         if !(was_start && INTRO.contains(&first.as_str()) && words.get(i + 1).is_some_and(|w| year(w))) {
             continue;

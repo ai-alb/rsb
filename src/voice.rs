@@ -35,9 +35,10 @@ pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, fe
 /// What the dialog lets the user set (html `#rsp`, `#rvl`).
 pub const SPEED: RangeInclusive<f32> = 0.5..=2.0;
 pub const VOLUME: RangeInclusive<f32> = 0.0..=100.0;
-/// Speed (the model's `speed` input) is read when a sentence is made, volume when its sound starts.
+/// Speed (the model's `speed` input) is read when a sentence is made, volume when its sound starts. Defaults: speed 1.0,
+/// volume 10 % (html `DEF`, user 2026-12-13); the user's own values are kept in the database (`settings.rs`).
 static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
-static VOLUME_NOW: AtomicU32 = AtomicU32::new(100.0f32.to_bits());
+static VOLUME_NOW: AtomicU32 = AtomicU32::new(10.0f32.to_bits());
 
 pub fn speed() -> f32 {
     f32::from_bits(SPEED_NOW.load(Ordering::Relaxed))

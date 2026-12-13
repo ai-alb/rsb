@@ -51,7 +51,7 @@ impl Menu {
             .inner_margin(egui::Margin::same(PAD.round() as i8))
             .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) });
         let mut pick = None;
-        let area = egui::Area::new(egui::Id::new("copy menu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("copy menu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = GAP;

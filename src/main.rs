@@ -3,6 +3,7 @@
 mod epub;
 mod fonts;
 mod pictures;
+mod theme;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -10,13 +11,18 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-const BODY_SIZE: f32 = 18.0;
+/// Defaults of the old html (`DEF`): size 28, width 960, text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
+const BODY_SIZE: f32 = 28.0;
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
 /// Points per wheel notch (egui default 40 felt slow).
 const WHEEL_STEP: f32 = 120.0;
 /// Extra space before a chapter, in text sizes.
 const CHAPTER_GAP: f32 = 8.0;
-const COLUMN: f32 = 700.0;
+const WIDTH: f32 = 960.0;
+const LINE: f32 = 1.6;
+const PARAGRAPH: f32 = 0.8;
+const TEXT_PCT: f32 = 80.0;
+const BACK_PCT: f32 = 60.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
@@ -71,6 +77,8 @@ impl App {
 /// Lays out only the blocks near the screen; the others reserve their height.
 /// Returns the first block on screen.
 fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>) -> usize {
+    let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
+    let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
     let width = ui.available_width();
     let clip = ui.clip_rect();
     let zoom = body / BODY_SIZE;
@@ -90,7 +98,7 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
             *height
         } else {
             let per_line = (width / (size * 0.5)).max(1.0);
-            (block.text.len() as f32 / per_line).ceil().max(1.0) * size * 1.3
+            (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
         };
         if block.chapter_start && i > 0 {
             ui.add_space(body * CHAPTER_GAP);
@@ -113,11 +121,15 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
                 None => ui.allocate_space(egui::vec2(width, guess)).1,
             }
         } else {
-            let mut text = egui::RichText::new(&block.text).size(size);
-            if block.heading {
-                text = text.strong();
-            }
-            let rect = ui.add(egui::Label::new(text).wrap()).rect;
+            let format = egui::TextFormat {
+                font_id: egui::FontId::proportional(size),
+                color: if block.heading { heading_color } else { text_color },
+                line_height: Some(size * LINE),
+                ..Default::default()
+            };
+            let mut job = egui::text::LayoutJob::single_section(block.text.clone(), format);
+            job.justify = !block.heading;
+            let rect = ui.add(egui::Label::new(job).wrap()).rect;
             *height = rect.height();
             rect
         };
@@ -165,8 +177,8 @@ impl eframe::App for App {
                 return;
             };
             egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).show(ui, |ui| {
-                // Page zoom: the column grows with the text, up to the window width.
-                let width = (COLUMN * self.size.round() / BODY_SIZE).min(ui.available_width());
+                // Fixed column width as in the html; Ctrl + wheel changes the text size only.
+                let width = WIDTH.min(ui.available_width());
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
@@ -179,7 +191,7 @@ impl eframe::App for App {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = body * 0.6;
+                        ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
                         let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
@@ -214,6 +226,16 @@ fn main() -> eframe::Result {
                 o.input_options.scroll_zoom_speed = 1.0 / 600.0;
             });
             fonts::load(&cc.egui_ctx, false);
+            let c = theme::colors(TEXT_PCT, BACK_PCT);
+            let mut v = egui::Visuals::dark();
+            v.panel_fill = c.bg;
+            v.window_fill = c.ui;
+            v.extreme_bg_color = c.bg;
+            v.widgets.noninteractive.fg_stroke.color = c.fg;
+            v.hyperlink_color = c.link;
+            v.selection.bg_fill = theme::SELECTION;
+            v.selection.stroke.color = theme::SELECTION_TEXT;
+            cc.egui_ctx.set_visuals(v);
             let mut app = App { size: BODY_SIZE, ..App::default() };
             // "Open with" / file dragged onto the exe.
             if let Some(path) = std::env::args_os().nth(1) {

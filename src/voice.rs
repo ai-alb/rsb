@@ -16,6 +16,7 @@ use crate::chunks::{self, Chunk, Maker, Sentence};
 use crate::db::Db;
 use crate::g2p::{self, Json};
 use crate::names::Names;
+use crate::onnxpatch;
 use crate::phonemize::Phonemizer;
 use crate::scroll::Glide;
 
@@ -222,7 +223,12 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
     let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
     let env = environment(&dll)?;
     let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
-    let session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
+    // The model with its token lengths as an output (`onnxpatch`); the plain file when that fails.
+    let patched = std::fs::read(&model).ok().and_then(|bytes| onnxpatch::with_output(&bytes, chunks::DURATIONS).ok());
+    let session = match patched.map(|bytes| builder.commit_from_memory(&bytes)) {
+        Some(Ok(session)) => session,
+        _ => builder.commit_from_file(&model).map_err(|e| e.to_string())?,
+    };
     let names = Names::load(env, &names_model, &read(&names_json)?)?;
     let mut maker = Maker { session, names, phonemizer, vocab, voice };
     // Each sentence with its place in the block text, in bytes.
@@ -279,7 +285,7 @@ fn perform(
     let mut told: Option<usize> = None;
     // The view may jump to the sentence: the first one, or the one after Previous / Next.
     let mut jump = true;
-    let mut sound = Playing(Vec::new());
+    let mut sound;
     let mut tell = |heard: usize, jump: &mut bool| {
         let Some(s) = list.get(heard) else { return };
         if told == Some(heard) && !*jump {
@@ -335,7 +341,7 @@ fn perform(
                 } else if t.elapsed() >= c.length() + c.pause {
                     done = Some(c.end);
                 } else {
-                    now = c.heard(t.elapsed().as_secs_f32() / c.length().as_secs_f32().max(0.001));
+                    now = c.heard(t.elapsed().as_secs_f32());
                     tell(now, &mut jump);
                 }
             }

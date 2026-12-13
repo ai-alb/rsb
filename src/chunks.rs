@@ -12,6 +12,12 @@ use crate::names::Names;
 use crate::phonemize::Phonemizer;
 use crate::voice::RATE;
 
+/// The graph output of the model's token lengths in frames (html `DURATIONS`); `onnxpatch` adds it.
+pub const DURATIONS: &str = "/Clip_output_0";
+/// One frame in seconds (25 ms at 24 kHz). The sound comes about 3 frames before the lengths say (html `LEAD`).
+const FRAME: f32 = 0.025;
+const AHEAD: f32 = 3.0 * FRAME;
+
 /// Phonemes that one call is filled up to. A single sentence may be longer (`g2p::pack` cuts it).
 const FULL: usize = 380;
 /// A sentence with fewer phonemes is not left alone at the end of a paragraph.
@@ -37,7 +43,7 @@ pub struct Chunk {
     pub end: usize,
     /// The speed it was made with: one made ahead is made again when the user has changed it.
     pub speed: f32,
-    /// Where each sentence ends, as a share of the phonemes: tells about which one is heard.
+    /// Where each sentence ends, in seconds of `samples`: tells which one is heard.
     marks: Vec<f32>,
     pub samples: Vec<f32>,
     /// Silence after the sound.
@@ -49,10 +55,10 @@ impl Chunk {
         Duration::from_millis((self.samples.len() * 1000 / RATE) as u64)
     }
 
-    /// The sentence heard after `share` of the sound. A guess by the share of phonemes, until there are word times.
-    pub fn heard(&self, share: f32) -> usize {
+    /// The sentence heard `seconds` after the sound began.
+    pub fn heard(&self, seconds: f32) -> usize {
         let last = self.marks.len().saturating_sub(1);
-        self.from + self.marks.iter().position(|&m| share < m).unwrap_or(last)
+        self.from + self.marks.iter().position(|&m| seconds < m).unwrap_or(last)
     }
 }
 
@@ -97,13 +103,28 @@ impl Maker {
             }
         }
         let total = sounds.len().max(1) as f32;
-        let marks = ends.iter().map(|&e| e as f32 / total).collect();
         let ids = g2p::pack(&sounds);
-        let samples = if ids.len() > 2 {
-            let wave = synthesize(&mut self.session, ids, self.voice, speed)?;
-            fade(trim(&wave))
+        let (samples, marks) = if ids.len() > 2 {
+            // The phonemes of the call: `pack` may cut a long sentence.
+            let kept = ids.len() - 2;
+            let (wave, frames) = synthesize(&mut self.session, ids, self.voice, speed)?;
+            let (cut, start) = trim(&wave);
+            let samples = fade(cut);
+            let seconds = samples.len() as f32 / RATE as f32;
+            let offset = start as f32 / RATE as f32;
+            // Token `e` is the last phoneme of a sentence that ends after `e` phonemes: its sound ends where token `e + 1` starts.
+            let at = if frames.len() == kept + 2 { starts(&frames) } else { Vec::new() };
+            let marks: Vec<f32> = ends
+                .iter()
+                .map(|&e| match at.get(e.min(kept) + 1) {
+                    Some(t) => (t - offset).clamp(0.0, seconds),
+                    // No lengths from the model: by the share of the phonemes.
+                    None => e as f32 / total * seconds,
+                })
+                .collect();
+            (samples, marks)
         } else {
-            Vec::new()
+            (Vec::new(), vec![0.0; ends.len()])
         };
         let paragraph_end = list.get(end).filter(same).is_none();
         let pause = pause(&first.whole[first.from..list[end - 1].to], paragraph_end);
@@ -144,22 +165,40 @@ fn pause(text: &str, paragraph_end: bool) -> Duration {
     Duration::from_millis(whole.saturating_sub(LEAD + TAIL) as u64)
 }
 
-fn synthesize(session: &mut Session, input: Vec<i64>, voice: i64, speed: f32) -> Result<Vec<f32>, String> {
+/// The sound of one call and the model's token lengths in frames (empty when the model gives none).
+fn synthesize(session: &mut Session, input: Vec<i64>, voice: i64, speed: f32) -> Result<(Vec<f32>, Vec<f32>), String> {
     let ids = Tensor::from_array(([1usize, input.len()], input)).map_err(|e| e.to_string())?;
     let speed = Tensor::from_array(([1usize], vec![speed])).map_err(|e| e.to_string())?;
     let voice = Tensor::from_array(([1usize], vec![voice])).map_err(|e| e.to_string())?;
     let out = session.run(ort::inputs!["input_ids" => ids, "speed" => speed, "voice" => voice]).map_err(|e| e.to_string())?;
     let (_, wave) = out["waveform"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
-    Ok(wave.to_vec())
+    let frames = out.get(DURATIONS).and_then(|v| v.try_extract_tensor::<f32>().ok()).map(|(_, f)| f.to_vec()).unwrap_or_default();
+    Ok((wave.to_vec(), frames))
 }
 
-/// Cuts the model's own silence, keeping `LEAD` before the first sound and `TAIL` after the last.
-fn trim(wave: &[f32]) -> &[f32] {
+/// Seconds where each token of the call starts, one more than the tokens: the end of the last one (html `frameStarts`). Empty
+/// when a length is not a number.
+fn starts(frames: &[f32]) -> Vec<f32> {
+    if frames.iter().any(|f| !f.is_finite() || *f < 0.0) {
+        return Vec::new();
+    }
+    let mut at = Vec::with_capacity(frames.len() + 1);
+    let mut sum = 0.0f32;
+    at.push(0.0);
+    for f in frames {
+        sum += f.round() * FRAME;
+        at.push(sum);
+    }
+    at.into_iter().map(|t| (t - AHEAD).max(0.0)).collect()
+}
+
+/// Cuts the model's own silence, keeping `LEAD` before the first sound and `TAIL` after the last. Also: where the cut part starts.
+fn trim(wave: &[f32]) -> (&[f32], usize) {
     let loud = |s: &f32| s.abs() >= 0.01;
-    let (Some(first), Some(last)) = (wave.iter().position(loud), wave.iter().rposition(loud)) else { return wave };
+    let (Some(first), Some(last)) = (wave.iter().position(loud), wave.iter().rposition(loud)) else { return (wave, 0) };
     let start = first.saturating_sub(RATE * LEAD / 1000);
     let end = (last + 1 + RATE * TAIL / 1000).min(wave.len());
-    &wave[start..end]
+    (&wave[start..end], start)
 }
 
 /// The sound with a short fade in and out.

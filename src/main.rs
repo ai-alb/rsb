@@ -23,6 +23,7 @@ mod look;
 mod marks;
 mod names;
 mod numbers;
+mod onnxpatch;
 mod note;
 mod panels;
 mod phonemize;

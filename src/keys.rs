@@ -13,6 +13,7 @@ pub enum Action {
     Search,
     NextHit,
     PrevHit,
+    Define,
     Back,
     Recents,
     Fullscreen,
@@ -20,7 +21,7 @@ pub enum Action {
     Settings,
 }
 
-pub const COUNT: usize = 10;
+pub const COUNT: usize = 11;
 
 /// In the order of the key editor; the position of an action is its number (`as usize`).
 pub const ALL: [Action; COUNT] = [
@@ -29,6 +30,7 @@ pub const ALL: [Action; COUNT] = [
     Action::Search,
     Action::NextHit,
     Action::PrevHit,
+    Action::Define,
     Action::Back,
     Action::Recents,
     Action::Fullscreen,
@@ -44,6 +46,7 @@ impl Action {
             Action::Search => "Search",
             Action::NextHit => "Next hit",
             Action::PrevHit => "Previous hit",
+            Action::Define => "Define selected word",
             Action::Back => "Back",
             Action::Recents => "Recent books",
             Action::Fullscreen => "Fullscreen",
@@ -60,6 +63,7 @@ impl Action {
             Action::Search => "key_search",
             Action::NextHit => "key_next_hit",
             Action::PrevHit => "key_prev_hit",
+            Action::Define => "key_define",
             Action::Back => "key_back",
             Action::Recents => "key_recents",
             Action::Fullscreen => "key_fullscreen",
@@ -90,6 +94,7 @@ const DEFAULTS: [Binding; COUNT] = [
     plain(Key::Slash),
     plain(Key::N),
     Binding { key: Key::N, ctrl: false, alt: false, shift: true },
+    plain(Key::D),
     plain(Key::B),
     plain(Key::O),
     plain(Key::F),

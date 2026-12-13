@@ -64,6 +64,10 @@ pub struct State<'a> {
 #[derive(Default)]
 pub struct Out {
     pub press: Option<Press>,
+    /// The pointer is on the theme button: the wheel is its, not the book's.
+    pub theme_hover: bool,
+    /// Themes to step this frame (the wheel over the theme button): down = forward, up = back.
+    pub theme_wheel: i32,
     /// Lower edge of the bar: the panels start here.
     pub bottom: f32,
     /// Lower edge of the part of the bar still in view: the contents panel starts here (html `#tt` padding follows the bar).
@@ -145,8 +149,13 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 look::THEMES[state.theme.min(2)].0,
                 look::THEMES[(state.theme + 1) % 3].0,
             );
-            if icons::button(ui, shape, &format!("Theme: {now} (click to change; next: {next})"), false, None, colors).clicked() {
+            let theme_button = icons::button(ui, shape, &format!("Theme: {now} (click or turn the wheel to change; next: {next})"), false, None, colors);
+            if theme_button.clicked() {
                 out.press = Some(Press::Theme);
+            }
+            if theme_button.hovered() {
+                out.theme_hover = true;
+                out.theme_wheel = wheel_steps(ui);
             }
             ui.add_space(SEARCH_MARGIN);
             let search = icons::button(ui, &icons.find, &tip("Search in book", Action::Search), state.search_open, None, colors);
@@ -180,4 +189,32 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
     out.bottom = panel.response.rect.bottom() + hidden;
     out.visible = panel.response.rect.bottom();
     out
+}
+
+/// Whole wheel notches this frame, down = +1, up = -1. A touchpad's small steps add up until they make a notch.
+fn wheel_steps(ui: &egui::Ui) -> i32 {
+    let notches = ui.input(|i| {
+        i.events
+            .iter()
+            .map(|e| match e {
+                egui::Event::MouseWheel { unit, delta, phase: egui::TouchPhase::Move, modifiers, .. } if !modifiers.ctrl && !modifiers.command && !modifiers.shift => match unit {
+                    egui::MouseWheelUnit::Point => delta.y / 60.0,
+                    _ => delta.y,
+                },
+                _ => 0.0,
+            })
+            .sum::<f32>()
+    });
+    if notches == 0.0 {
+        return 0;
+    }
+    let id = egui::Id::new("theme wheel");
+    let whole = ui.data_mut(|d| {
+        let kept = d.get_temp_mut_or_default::<f32>(id);
+        *kept += notches;
+        let whole = kept.trunc();
+        *kept -= whole;
+        whole
+    });
+    -(whole as i32)
 }

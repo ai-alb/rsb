@@ -1,12 +1,34 @@
 //! The book column: which blocks are laid out, and how tall the others are taken to be.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use eframe::egui;
 
 use crate::{epub, inline, note, pictures, theme, Hits, Textures};
 use crate::{look, BODY_SIZE, CHAPTER_END, CHAPTER_HEAD, NEAR, TEXTURE_KEEP};
+
+/// What a block was laid out for: a change of any of these lays it out again.
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    body: u32,
+    width: u32,
+    line: u32,
+    text: egui::Color32,
+    link: egui::Color32,
+    ppp: u32,
+}
+
+/// A block laid out. Kept so that a frame does not build the text job and lay it out again (R1).
+pub struct Laid {
+    key: Key,
+    galley: Arc<egui::Galley>,
+    lead: usize,
+}
+
+/// Laid out blocks by index. A block whose height was reset (font, size, width or spacing changed) is laid out again.
+pub type Galleys = HashMap<usize, Laid>;
 
 /// Extra space above a block from the book's margins, over the normal paragraph spacing.
 fn margin(block: &epub::Block, body: f32) -> f32 {
@@ -51,7 +73,7 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
 /// Returns the first block on screen.
-pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
     let colors = theme::now();
     // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
     let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
@@ -147,8 +169,24 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
         } else {
             let color = text_color;
             let marked = mark.as_ref().filter(|(b, _)| *b == i).map(|(_, r)| r.clone());
-            let (job, lead) = inline::job_marked(block, body, look::line(), color, link_color, width, marked);
-            let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+            // A height of 0 was reset by a change of font, size, width or spacing; the rest is in the key.
+            let key = Key { body: body.to_bits(), width: width.to_bits(), line: look::line().to_bits(), text: color, link: link_color, ppp: ui.ctx().pixels_per_point().to_bits() };
+            let kept = galleys.get(&i).filter(|l| marked.is_none() && *height > 0.0 && l.key == key).map(|l| (l.galley.clone(), l.lead));
+            let (galley, lead) = match kept {
+                Some(laid) => laid,
+                None => {
+                    let has_mark = marked.is_some();
+                    let (job, lead) = inline::job_marked(block, body, look::line(), color, link_color, width, marked);
+                    let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+                    // The block with the search mark changes with the search: not kept.
+                    if has_mark {
+                        galleys.remove(&i);
+                    } else {
+                        galleys.insert(i, Laid { key, galley: galley.clone(), lead });
+                    }
+                    (galley, lead)
+                }
+            };
             // The whole column is taken, so that centred and right aligned rows have their place.
             let mut sense = egui::Sense::click_and_drag();
             sense -= egui::Sense::FOCUSABLE;
@@ -200,6 +238,7 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
             ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
     }
+    galleys.retain(|i, _| (lo..hi).contains(i));
     if textures.len() > TEXTURE_KEEP {
         textures.retain(|n, _| used.contains(n));
     }

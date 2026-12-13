@@ -5,6 +5,7 @@ mod bar;
 mod contents;
 mod css;
 mod db;
+mod define;
 mod display;
 mod epub;
 mod fonts;
@@ -61,8 +62,6 @@ const MESSAGE_TIME: Duration = Duration::from_secs(6);
 /// input, shows again at the top of the book (40 px) and when the pointer moves within 36 px of the top.
 const BAR_SLIDE: f32 = 0.22;
 const BAR_INPUT: Duration = Duration::from_millis(800);
-/// Shortest time between frames that only follow the moving mouse (about 30 a second).
-const MOVE_FRAME: Duration = Duration::from_millis(33);
 /// The reading position is written at most this often (and on exit).
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 
@@ -98,12 +97,12 @@ struct App {
     settle: Option<(usize, u8)>,
     /// Smooth wheel scrolling.
     glide: scroll::Glide,
+    /// Laid out blocks near the window.
+    galleys: view::Galleys,
     /// Decoded pictures; None = could not be decoded.
     textures: Textures,
     /// Footnote preview.
     note: note::Preview,
-    /// Start of the previous frame.
-    last_frame: Option<Instant>,
     /// None: the database could not be opened.
     db: Option<db::Db>,
     /// Full path of the open book.
@@ -175,6 +174,7 @@ fn main() -> eframe::Result {
                 o.input_options.scroll_zoom_speed = 1.0 / 600.0;
             });
             cc.egui_ctx.all_styles_mut(|s| s.spacing.scroll.bar_width = scroll::BAR_WIDTH);
+            define::setup(&cc.egui_ctx);
             fonts::load(&cc.egui_ctx, false, 0);
             theme::apply(&cc.egui_ctx);
             let mut app = App { size: START_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };

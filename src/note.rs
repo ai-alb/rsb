@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::css::{Align, Raise};
-use crate::epub::{Block, Book, Link, Span};
+use crate::epub::{Block, Book, Call, Link, Span};
 use crate::inline;
 use crate::theme::Colors;
 
@@ -95,10 +95,24 @@ fn is_back(text: &str) -> bool {
 fn is_call_out(block: &Block, span: &Span) -> bool {
     let text = &block.text[span.start..span.end];
     let trimmed = text.trim();
-    if trimmed.is_empty() || block.text[..span.start].trim().is_empty() {
+    if trimmed.is_empty() {
         return false;
     }
-    is_mark(text) || (span.style.raise == Raise::Sup && trimmed.chars().count() <= 8)
+    let chars = trimmed.chars().count();
+    match span.call {
+        Call::No => return false,
+        // The book says so: even at the start of a block.
+        Call::Yes => return true,
+        _ => {}
+    }
+    if block.text[..span.start].trim().is_empty() {
+        return false;
+    }
+    match span.call {
+        Call::Id => chars <= 8 || is_mark(text),
+        Call::Class => chars <= 12 || is_mark(text),
+        _ => is_mark(text) || (span.style.raise == Raise::Sup && chars <= 8),
+    }
 }
 
 /// The call-out of `block` nearest to `pointer` inside the zone around it, if any. `origin`: where the galley sits on screen.
@@ -187,7 +201,7 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
         if !block.heading && style.raise == Raise::None {
             style.scale = 1.0;
         }
-        spans.push(Span { start, end: text.len(), link: None, style, back: false });
+        spans.push(Span { start, end: text.len(), link: None, style, back: false, call: Call::Auto });
     }
     if strip {
         let cut = text.len() - text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '.' | ')' | ']')).len();

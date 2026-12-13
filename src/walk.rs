@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use simplecss::StyleSheet;
 
 use crate::css::{self, Style};
-use crate::epub::{resolve, Block, Link, Span};
+use crate::epub::{resolve, Block, Call, Link, Span};
 
 /// Text of the block being read, with its styled stretches.
 #[derive(Default)]
@@ -16,6 +16,8 @@ struct Run {
     link: Option<usize>,
     /// The link is the way back from a note.
     back: bool,
+    /// What the markup says about a note call-out.
+    call: Call,
     style: Style,
     /// Style of the innermost block element.
     block: Style,
@@ -30,7 +32,7 @@ impl Run {
     fn mark(&mut self) {
         let end = self.text.len();
         if end > self.seg {
-            self.spans.push(Span { start: self.seg, end, link: self.link, style: self.style, back: self.back });
+            self.spans.push(Span { start: self.seg, end, link: self.link, style: self.style, back: self.back, call: self.call });
         }
         self.seg = end;
     }
@@ -110,6 +112,84 @@ fn is_backlink(node: roxmltree::Node) -> bool {
     node.attributes().any(|a| matches!(a.name(), "type" | "role") && a.value().contains("backlink"))
 }
 
+/// `epub:type` and `role` of an element, in one string (html `fnTy`).
+fn types(node: roxmltree::Node) -> String {
+    let mut out = String::new();
+    for a in node.attributes().filter(|a| matches!(a.name(), "type" | "role")) {
+        out.push_str(a.value());
+        out.push(' ');
+    }
+    out.to_ascii_lowercase()
+}
+
+/// A footnote / endnote section by its type: `footnote`, `doc-endnotes`, `rearnote` (html `fnInNote`).
+fn note_type(types: &str) -> bool {
+    types.split_whitespace().any(|t| {
+        let t = t.strip_prefix("doc-").unwrap_or(t);
+        ["footnote", "endnote", "rearnote"].iter().any(|w| t.strip_prefix(w).is_some_and(|rest| rest.is_empty() || rest == "s"))
+    })
+}
+
+/// A link target id that looks like a note: `fn3`, `note-2`, `endnote_7` (html `FN_ID`).
+fn note_id(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let bytes = id.as_bytes();
+    (0..bytes.len()).filter(|&i| id.is_char_boundary(i) && (i == 0 || !bytes[i - 1].is_ascii_lowercase())).any(|i| {
+        ["fn", "ftn", "nt", "note", "footnote", "endnote", "en", "ref"].iter().any(|w| {
+            let Some(rest) = id[i..].strip_prefix(w) else { return false };
+            let rest = rest.strip_prefix(['-', '_', ':', '.']).unwrap_or(rest);
+            rest.starts_with(|c: char| c.is_ascii_digit())
+        })
+    })
+}
+
+/// A class that names a note call-out: `footnote`, `noteref`, `fn`, `fnref` (html `fnIsRef`, class test).
+fn note_class(classes: &str) -> bool {
+    let s = classes.to_ascii_lowercase();
+    if s.contains("noteref") {
+        return true;
+    }
+    let ends = |r: &str| r.is_empty() || r.starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace() || c == '_' || c == '-');
+    let bytes = s.as_bytes();
+    (0..bytes.len()).filter(|&i| s.is_char_boundary(i) && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r' | b'_' | b'-'))).any(|i| {
+        let tail = &s[i..];
+        let notes = ["footnote", "endnote", "note"].iter().any(|w| {
+            let Some(rest) = tail.strip_prefix(w) else { return false };
+            [Some(rest), rest.strip_prefix('s')].into_iter().flatten().any(|r| [Some(r), r.strip_prefix("ref")].into_iter().flatten().any(ends))
+        });
+        notes || ["fn", "ftn", "nref", "ref", "cite", "super", "sup", "sp"].iter().any(|w| tail.strip_prefix(w).is_some_and(ends))
+    })
+}
+
+/// What the markup of link `node` says about a note call-out (html `fnIsRef`, the parts that need the document).
+fn call_of(node: roxmltree::Node, href: &str) -> Call {
+    let own = types(node);
+    if own.contains("backlink") {
+        return Call::No;
+    }
+    if own.contains("noteref") {
+        return Call::Yes;
+    }
+    // A link inside a note leads back; one in a nav or a list item with an id is a table of contents or a note list.
+    let inside = node.ancestors().skip(1).filter(|e| e.is_element()).any(|e| {
+        let name = e.tag_name().name();
+        name == "aside" || name == "nav" || (name == "li" && e.has_attribute("id")) || note_type(&types(e))
+    });
+    if inside {
+        return Call::No;
+    }
+    if note_id(href.split_once('#').map_or("", |(_, frag)| frag)) {
+        return Call::Id;
+    }
+    let parent = node.parent_element();
+    let classes = format!("{} {} {}", node.attribute("class").unwrap_or_default(), parent.and_then(|p| p.attribute("class")).unwrap_or_default(), node.attribute("role").unwrap_or_default());
+    if note_class(&classes) {
+        Call::Class
+    } else {
+        Call::Auto
+    }
+}
+
 /// Document-order walk without recursion (a deeply nested file must not overflow the stack).
 pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str) -> Option<usize>, ctx: &mut Ctx) {
     use roxmltree::NodeType;
@@ -163,6 +243,7 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                         run.mark();
                         run.link = None;
                         run.back = false;
+                        run.call = Call::Auto;
                     }
                     if name != "body" {
                         let bottom = open.pop().map_or(0.0, |(_, b)| b);
@@ -234,6 +315,7 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                         ctx.links.push(link);
                         run.link = Some(ctx.links.len() - 1);
                         run.back = is_backlink(node);
+                        run.call = call_of(node, node.attribute("href").unwrap_or_default());
                     }
                 }
                 if name == "br" && !run.text.is_empty() {

@@ -20,6 +20,8 @@ impl App {
             Ok(book) => {
                 if !self.cjk_loaded && (fonts::needs_cjk(&book.title) || book.blocks.iter().any(|b| fonts::needs_cjk(&b.text))) {
                     self.cjk_loaded = fonts::load(ctx, true, look::font());
+                    // The new font works from the next frame: the blocks are laid out again then.
+                    self.fonts_new = true;
                 }
                 let title = if book.title.is_empty() { "rsbk".to_owned() } else { format!("{} - rsbk", book.title) };
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -31,6 +33,7 @@ impl App {
                 self.history.clear();
                 self.settle = None;
                 self.textures.clear();
+                self.galleys.clear();
                 self.glide = Default::default();
                 self.show_recents = false;
                 self.library = false;
@@ -141,6 +144,7 @@ impl App {
                 if self.book.is_some() {
                     self.fonts_new = true;
                     self.heights.fill(0.0);
+                    self.galleys.clear();
                     self.restore = Some(self.top);
                     self.glide.stop();
                 }

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{bar, fonts, keys, left, library, look, prefs, scroll, theme, view, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, MOVE_FRAME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
+use crate::{bar, define, fonts, keys, left, library, look, prefs, scroll, theme, view, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
@@ -13,17 +13,6 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // A mouse moving over the window asks for a frame per move. Nothing but hover depends on those: wait, so
-        // that moves pile up and fewer frames are drawn (less CPU and GPU).
-        let only_moves = ui.input(|i| {
-            !i.raw.events.is_empty() && !i.pointer.any_down() && i.raw.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)))
-        });
-        if only_moves && !self.glide.active() {
-            if let Some(last) = self.last_frame {
-                std::thread::sleep(MOVE_FRAME.saturating_sub(last.elapsed()));
-            }
-        }
-        self.last_frame = Some(Instant::now());
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             let ctx = ui.ctx().clone();
@@ -36,6 +25,7 @@ impl eframe::App for App {
             self.size = (self.size * zoom).clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end());
             if self.size.round() != before {
                 self.heights.fill(0.0);
+                self.galleys.clear();
                 self.restore = Some(self.top);
                 self.glide.stop();
             }
@@ -45,6 +35,7 @@ impl eframe::App for App {
         let typing = ui.ctx().egui_wants_keyboard_input() || self.prefs.capturing();
         let key = |action: keys::Action| !typing && ui.input(|i| keys::pressed(i, action));
         let (k_contents, k_bookmark, k_search, k_next, k_prev) = (key(keys::Action::Contents), key(keys::Action::Bookmark), key(keys::Action::Search), key(keys::Action::NextHit), key(keys::Action::PrevHit));
+        let k_define = key(keys::Action::Define);
         let (k_back, k_recents, k_full, k_quit, k_settings) = (key(keys::Action::Back), key(keys::Action::Recents), key(keys::Action::Fullscreen), key(keys::Action::Quit), key(keys::Action::Settings));
         // Recent books over the open book, the contents panel.
         if !self.on_shelf() && k_recents {
@@ -61,6 +52,15 @@ impl eframe::App for App {
         }
         if k_settings {
             self.prefs.toggle();
+        }
+        // Define: the selected text on Google (html `D`). egui gives the text one frame after the key.
+        if !self.on_shelf() && k_define {
+            define::ask(ui.ctx());
+        }
+        if let Some(url) = define::answer(ui.ctx()).and_then(|text| define::url(&text)) {
+            if let Err(e) = define::open(&url) {
+                self.message = Some((format!("Cannot open the browser: {e}"), Instant::now()));
+            }
         }
         // Search: opens the panel. Next hit / previous hit while the panel is open.
         if !self.on_shelf() && k_search {
@@ -163,6 +163,7 @@ impl eframe::App for App {
             self.fonts_new = changed.font;
             // The reading place stays (html `change`).
             self.heights.fill(0.0);
+            self.galleys.clear();
             self.restore = Some(self.top);
             self.glide.stop();
         }
@@ -232,7 +233,7 @@ impl eframe::App for App {
             if room != 0.0 {
                 moved = Some(self.glide.shift(room));
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -242,6 +243,7 @@ impl eframe::App for App {
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
+                    self.galleys.clear();
                     self.restore = Some(self.top);
                 }
                 let mut restore = self.restore.take();
@@ -257,8 +259,9 @@ impl eframe::App for App {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
+                        self.glide.column(ui.cursor().left(), width);
                         ui.spacing_mut().item_spacing.y = body * look::paragraph();
-                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, mark, &mut hits);
+                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, mark, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -346,6 +349,12 @@ impl eframe::App for App {
         }
         if moving && pointer.is_some_and(|p| p.y < 36.0) {
             self.bar_hidden = false;
+        }
+        // The wheel over the theme button: up = the one before, down = the next.
+        if top_bar.theme_wheel != 0 {
+            let n = look::THEMES.len() as i32;
+            look::set_theme((look::theme() as i32 + top_bar.theme_wheel).rem_euclid(n) as usize);
+            theme::apply(ui.ctx());
         }
         match pressed {
             // A click on the button while the panel is only peeking keeps it open.

@@ -435,6 +435,10 @@ fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mu
             if response.clicked() {
                 *act = Some(Action::GoBookmark(i));
             }
+            // Delete removes the focused row, or the row under the pointer while no text box has the keys (html `bj`).
+            if (response.has_focus() || (response.hovered() && !ui.ctx().egui_wants_keyboard_input())) && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+                *act = Some(Action::DeleteBookmark(mark.id));
+            }
             let spot = egui::pos2(rect.right() - 8.0 * theme::ZOOM - close_size / 2.0, rect.center().y);
             let cross = egui::Rect::from_center_size(spot, egui::Vec2::splat(close_size));
             if widgets::close(ui, cross, ui.scope_id().with(("unmark", mark.id)), icons, colors.border, colors).on_hover_text("Delete bookmark").clicked() {

@@ -12,6 +12,8 @@ pub const BAR_WIDTH: f32 = 16.0;
 const RATE: f32 = 4.0;
 /// The glide ends when this close to the target.
 const SNAP: f32 = 0.5;
+/// Wheel speed at the column's right edge and in the margin right of it, times the normal notch (html `ZONE_MAX`).
+const ZONE_MAX: f32 = 10.0;
 
 #[derive(Default)]
 pub struct Glide {
@@ -23,6 +25,9 @@ pub struct Glide {
     max: f32,
     view: f32,
     bar_left: f32,
+    // The text column on screen: its middle and its right edge.
+    col_mid: f32,
+    col_right: f32,
 }
 
 impl Glide {
@@ -39,6 +44,22 @@ impl Glide {
         self.offset
     }
 
+    /// The text column as it is now: left edge and width.
+    pub fn column(&mut self, left: f32, width: f32) {
+        self.col_mid = left + width / 2.0;
+        self.col_right = left + width;
+    }
+
+    /// Notch size factor at screen position `x` (html `zoneMult`, user 2026-12-13): 1 left of the column's middle,
+    /// rising to `ZONE_MAX` at its right edge, and that in the margin right of it.
+    fn zone(&self, x: f32) -> f32 {
+        let span = self.col_right - self.col_mid;
+        if span <= 0.0 {
+            return 1.0;
+        }
+        1.0 + (ZONE_MAX - 1.0) * ((x - self.col_mid) / span).clamp(0.0, 1.0)
+    }
+
     pub fn stop(&mut self) {
         self.active = false;
     }
@@ -49,8 +70,10 @@ impl Glide {
         let ppp = ctx.pixels_per_point();
         let (wheel, dt, pressed) = ctx.input(|i| {
             // The window margin right of the bar counts as the bar.
-            let over_bar = i.pointer.hover_pos().is_some_and(|p| p.x >= self.bar_left);
-            let step = if over_bar { self.view / 2.0 } else { WHEEL_STEP };
+            let at = i.pointer.hover_pos().map_or(0.0, |p| p.x);
+            let over_bar = i.pointer.hover_pos().is_some() && at >= self.bar_left;
+            let zone = WHEEL_STEP * self.zone(at);
+            let step = if over_bar { (self.view / 2.0).max(zone) } else { zone };
             let mut wheel = 0.0_f32;
             for event in &i.events {
                 let egui::Event::MouseWheel { unit, delta, phase: egui::TouchPhase::Move, modifiers, .. } = event else {

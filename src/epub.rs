@@ -12,6 +12,22 @@ use crate::pictures::{self, Picture};
 /// Largest single unpacked entry accepted.
 const MAX_ENTRY: usize = 32 << 20;
 
+/// What the book's markup says about a link as a note call-out (html `fnIsRef`).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Call {
+    /// Nothing: the look of the text decides (`note::is_call_out`).
+    #[default]
+    Auto,
+    /// `epub:type` or `role` says "noteref".
+    Yes,
+    /// The target id looks like a note's (`fn3`, `note-2`); a short link only.
+    Id,
+    /// The link or its parent has a note-like class (`footnote`, `fnref`); a short link only.
+    Class,
+    /// Not a call-out: a back-link, or a link inside a note, a list item with an id, or a nav.
+    No,
+}
+
 /// A stretch of a block's text with one link and style. Byte range of `Block::text`.
 pub struct Span {
     pub start: usize,
@@ -21,6 +37,8 @@ pub struct Span {
     pub style: Style,
     /// The book marks this link as the way back from a note (`epub:type` or `role` "backlink").
     pub back: bool,
+    /// What the markup says about a note call-out.
+    pub call: Call,
 }
 
 /// Where a link goes. `Anchor` only lives while the book is read; `open` turns it into `Block` or `Dead`.

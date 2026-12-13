@@ -459,6 +459,8 @@ impl eframe::App for App {
                 self.toggle_reading(&ctx);
             }
             Some(bar::Press::Stop) => self.voice.stop(),
+            Some(bar::Press::Back) => self.voice.skip(-1),
+            Some(bar::Press::Forward) => self.voice.skip(1),
             Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}
         }

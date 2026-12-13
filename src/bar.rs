@@ -35,6 +35,9 @@ pub enum Press {
     Voice,
     /// Read aloud / Pause / Resume.
     Play,
+    /// Previous / next sentence.
+    Back,
+    Forward,
     Stop,
     Theme,
     Settings,
@@ -134,7 +137,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
             let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 2.0 * (icons::BOX + GAP) + 2.0 * (icons::BOX + GAP) + SEARCH_MARGIN + GAP;
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 4.0 * (icons::BOX + GAP) + 2.0 * (icons::BOX + GAP) + SEARCH_MARGIN + GAP;
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -175,19 +178,36 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             if search.clicked() {
                 out.press = Some(Press::Search);
             }
-            // Read aloud (html `#bp #bst #bv`): a hairline and 8 px before Play as before Search (CSS 269-270). The Play icon
+            // Read aloud (html `#bp #bst #bv`): a hairline and 8 px before the first button as before Search (CSS 269-270). The Play icon
             // shows what a press does; Stop is dim until the voice reads (CSS 165).
             ui.add_space(SEARCH_MARGIN);
+            // Previous sentence first (user 2026-12-13, not in html): dim like Stop until the voice reads.
+            let first = if state.reading {
+                let back = icons::button(ui, &icons.prev, &tip("Previous sentence", Action::PrevSentence), false, None, colors);
+                if back.clicked() {
+                    out.press = Some(Press::Back);
+                }
+                back.rect
+            } else {
+                icons::button_off(ui, &icons.prev, colors)
+            };
+            let x = first.left() - HAIRLINE;
+            ui.painter().vline(x, egui::Rangef::new(first.top() + HAIRLINE, first.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
             let (shape, tip_play) = match (state.reading, state.paused) {
                 (true, false) => (&icons.pause, format!("Pause ({}), {} {} skip", keys::text(keys::get(Action::ReadAloud)), keys::text(keys::get(Action::PrevSentence)), keys::text(keys::get(Action::NextSentence)))),
                 (true, true) => (&icons.play, tip("Resume", Action::ReadAloud)),
                 (false, _) => (&icons.play, tip("Read aloud", Action::ReadAloud)),
             };
             let play = icons::button(ui, shape, &tip_play, state.reading && !state.paused, None, colors);
-            let x = play.rect.left() - HAIRLINE;
-            ui.painter().vline(x, egui::Rangef::new(play.rect.top() + HAIRLINE, play.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
             if play.clicked() {
                 out.press = Some(Press::Play);
+            }
+            if state.reading {
+                if icons::button(ui, &icons.next, &tip("Next sentence", Action::NextSentence), false, None, colors).clicked() {
+                    out.press = Some(Press::Forward);
+                }
+            } else {
+                icons::button_off(ui, &icons.next, colors);
             }
             if state.reading {
                 if icons::button(ui, &icons.stop, &tip("Stop", Action::StopReading), false, None, colors).clicked() {

@@ -365,7 +365,7 @@ pub fn subtokenize(word: &str) -> Vec<String> {
         } else if number_len(&c, i) > 0 {
             i + number_len(&c, i)
         } else if ch == '-' || ch == '_' {
-            i + run(i, &|x| x == '-' || x == '_')
+            i + run(i, &|x: char| x == '-' || x == '_')
         } else if apostrophe(ch) && run(i, &apostrophe) >= 2 {
             i + run(i, &apostrophe)
         } else if let Some(m) = camel_len(&c, i) {

@@ -1,7 +1,6 @@
 //! Read aloud: the text from the top of the screen through Paradee, all files from the voice folder. The bar buttons and the
 //! dialog that steer it are `bar.rs` and `readbox.rs`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::ops::RangeInclusive;
@@ -17,6 +16,7 @@ use ort::value::Tensor;
 use crate::db::Db;
 use crate::g2p::{self, Json};
 use crate::names::Names;
+use crate::phonemize::Phonemizer;
 use crate::scroll::Glide;
 
 /// Read aloud keeps the sentence this far down the view, as a share of its height (html `ttsScrollTo`: a quarter).
@@ -55,7 +55,7 @@ pub fn set_volume(value: f32) {
     VOLUME_NOW.store(value.clamp(*VOLUME.start(), *VOLUME.end()).to_bits(), Ordering::Relaxed);
 }
 /// The files the voice needs in its folder.
-pub const FILES: [&str; 7] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json", "g2p.onnx", "g2p.json"];
+pub const FILES: [&str; 8] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json", "g2p.onnx", "g2p.json", "en-tags.json"];
 /// ONNX Runtime allows one environment per process: it is made once and kept.
 static ENV: OnceLock<Environment> = OnceLock::new();
 
@@ -233,11 +233,9 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
             return Err(format!("file not found: {}", file.display()));
         }
     }
-    let [dll, model, config, gold, silver, names_model, names_json] = files;
+    let [dll, model, config, gold, silver, names_model, names_json, tags] = files;
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
-    let mut words = HashMap::new();
-    g2p::add_words(&mut words, &read(&gold)?);
-    g2p::add_words(&mut words, &read(&silver)?);
+    let phonemizer = Phonemizer::load(&read(&gold)?, &read(&silver)?, &read(&tags)?)?;
     let Json::Obj(mut config) = g2p::parse(&mut read(&config)?.chars().peekable(), 0) else { return Err("config.json is not readable".to_owned()) };
     let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
     let env = environment(&dll)?;
@@ -259,7 +257,7 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
         if stopped() {
             break;
         }
-        let ids = g2p::ids(text, &words, &vocab, &mut names);
+        let ids = g2p::ids(text, &phonemizer, &vocab, &mut names);
         if ids.len() > 2 {
             let wave = synthesize(&mut session, ids, voice, speed())?;
             let samples = trim(&wave);

@@ -13,6 +13,7 @@ const PERCENT_WIDTH: f32 = 52.0;
 #[derive(Clone, Copy)]
 pub enum Press {
     Contents,
+    Bookmark,
     Open,
     Recents,
 }
@@ -24,6 +25,8 @@ pub struct State<'a> {
     pub contents_open: bool,
     pub recents_open: bool,
     pub has_book: bool,
+    /// The bookmark button shows the result of the last press: Some(true) added, Some(false) not added.
+    pub flash: Option<bool>,
 }
 
 pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Option<Press> {
@@ -33,6 +36,16 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             if state.has_book && icons::button(ui, &icons.toc, "Contents (T)", state.contents_open).clicked() {
                 press = Some(Press::Contents);
+            }
+            if state.has_book {
+                let icon = match state.flash {
+                    Some(true) => &icons.ok,
+                    Some(false) => &icons.err,
+                    None => &icons.bookmark,
+                };
+                if icons::button(ui, icon, "Add bookmark (M)", false).clicked() {
+                    press = Some(Press::Bookmark);
+                }
             }
             if icons::button(ui, &icons.open, "Open a book", false).clicked() {
                 press = Some(Press::Open);

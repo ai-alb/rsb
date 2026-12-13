@@ -16,6 +16,19 @@ pub struct Recent {
     pub thumb: Option<Vec<u8>>,
 }
 
+pub struct Bookmark {
+    pub id: i64,
+    /// Where it points: chapter and block in the chapter (as the reading position).
+    pub chapter: i64,
+    pub block: i64,
+    pub title: String,
+    pub snippet: String,
+    pub percent: i64,
+}
+
+/// Bookmarks kept per book.
+const BOOKMARKS_MAX: i64 = 500;
+
 pub struct Db(Connection);
 
 fn now() -> i64 {
@@ -29,7 +42,10 @@ impl Db {
         let c = Connection::open(dir.join("rsbk.db")).map_err(|e| e.to_string())?;
         c.execute_batch(
             "CREATE TABLE IF NOT EXISTS books (path TEXT PRIMARY KEY, title TEXT NOT NULL, chapter INTEGER NOT NULL DEFAULT 0, \
-             block INTEGER NOT NULL DEFAULT 0, percent INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL, thumb BLOB)",
+             block INTEGER NOT NULL DEFAULT 0, percent INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL, thumb BLOB); \
+             CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, path TEXT NOT NULL, chapter INTEGER NOT NULL, block INTEGER NOT NULL, \
+             title TEXT NOT NULL, snippet TEXT NOT NULL, percent INTEGER NOT NULL, created INTEGER NOT NULL); \
+             CREATE INDEX IF NOT EXISTS bookmarks_path ON bookmarks (path)",
         )
         .map_err(|e| e.to_string())?;
         Ok(Db(c))
@@ -74,6 +90,38 @@ impl Db {
 
     pub fn clear(&self) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM books", [])?;
+        Ok(())
+    }
+
+    /// Bookmarks of a book in book order.
+    pub fn bookmarks(&self, path: &str) -> rusqlite::Result<Vec<Bookmark>> {
+        let mut q = self.0.prepare("SELECT id, chapter, block, title, snippet, percent FROM bookmarks WHERE path = ?1 ORDER BY chapter, block, id")?;
+        let rows = q.query_map([path], |r| Ok(Bookmark { id: r.get(0)?, chapter: r.get(1)?, block: r.get(2)?, title: r.get(3)?, snippet: r.get(4)?, percent: r.get(5)? }))?;
+        rows.collect()
+    }
+
+    /// Adds a bookmark. False when the spot is already bookmarked or the book is at the limit.
+    pub fn add_bookmark(&self, path: &str, chapter: i64, block: i64, title: &str, snippet: &str, percent: i64) -> rusqlite::Result<bool> {
+        let held: i64 = self.0.query_row("SELECT COUNT(*) FROM bookmarks WHERE path = ?1", [path], |r| r.get(0))?;
+        let same: i64 = self.0.query_row("SELECT COUNT(*) FROM bookmarks WHERE path = ?1 AND chapter = ?2 AND block = ?3", params![path, chapter, block], |r| r.get(0))?;
+        if same > 0 || held >= BOOKMARKS_MAX {
+            return Ok(false);
+        }
+        self.0.execute(
+            "INSERT INTO bookmarks (path, chapter, block, title, snippet, percent, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![path, chapter, block, title, snippet, percent, now()],
+        )?;
+        Ok(true)
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Removes every bookmark of one book.
+    pub fn clear_bookmarks(&self, path: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM bookmarks WHERE path = ?1", [path])?;
         Ok(())
     }
 }

@@ -8,6 +8,7 @@ mod epub;
 mod fonts;
 mod icons;
 mod inline;
+mod marks;
 mod note;
 mod pictures;
 mod recents;
@@ -45,6 +46,8 @@ const NEAR: f32 = 800.0;
 const HISTORY: usize = 100;
 /// Frames a jump target is held at the top while the blocks above it are measured.
 const SETTLE: u8 = 2;
+/// How long the bookmark button shows its result.
+const FLASH: Duration = Duration::from_millis(1200);
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 /// Shortest time between frames that only follow the moving mouse (about 30 a second).
 const MOVE_FRAME: Duration = Duration::from_millis(33);
@@ -93,6 +96,10 @@ struct App {
     recents: recents::Panel,
     /// Contents panel (T).
     sidebar: sidebar::Sidebar,
+    /// Bookmarks of the open book.
+    bookmarks: Vec<db::Bookmark>,
+    /// Result of the last bookmark press, shown on the bar button for `FLASH`.
+    flash: Option<(Instant, bool)>,
     icons: Option<icons::Icons>,
 }
 
@@ -136,6 +143,7 @@ impl App {
                 self.show_recents = false;
                 self.note.dismiss();
                 self.path = Some(path.to_string_lossy().into_owned());
+                self.load_bookmarks();
                 let top = self.remember(&book);
                 self.book = Some(book);
                 self.saved = top;
@@ -239,6 +247,56 @@ impl App {
         }
     }
 
+    /// Reads the bookmarks of the open book.
+    fn load_bookmarks(&mut self) {
+        self.bookmarks.clear();
+        let (Some(db), Some(path)) = (&self.db, &self.path) else { return };
+        match db.bookmarks(path) {
+            Ok(list) => self.bookmarks = list,
+            Err(e) => self.message = Some((format!("Cannot read the bookmarks: {e}"), Instant::now())),
+        }
+    }
+
+    /// Bookmarks the first block on screen.
+    fn add_bookmark(&mut self) {
+        let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
+        let (chapter, block) = position(book, self.top);
+        let title = sidebar::Sidebar::current(book, self.top).map_or_else(|| format!("Chapter {}", chapter + 1), |i| book.toc[i].title.clone());
+        let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
+        let added = db.add_bookmark(path, chapter, block, &title, &marks::snippet(book, self.top), percent as i64);
+        match added {
+            Ok(done) => self.flash = Some((Instant::now(), done)),
+            Err(e) => {
+                self.flash = Some((Instant::now(), false));
+                self.message = Some((format!("Cannot save the bookmark: {e}"), Instant::now()));
+            }
+        }
+        self.load_bookmarks();
+    }
+
+    /// Something was clicked in the left panel.
+    fn side_action(&mut self, ctx: &egui::Context, action: sidebar::Action) {
+        let done = match action {
+            sidebar::Action::Go(block) => {
+                self.go(ctx, block);
+                return;
+            }
+            sidebar::Action::GoBookmark(i) => {
+                let target = self.book.as_ref().zip(self.bookmarks.get(i)).map(|(book, m)| block_at(book, m.chapter, m.block));
+                if let Some(block) = target {
+                    self.go(ctx, block);
+                }
+                return;
+            }
+            sidebar::Action::DeleteBookmark(id) => self.db.as_ref().map(|db| db.delete_bookmark(id)),
+            sidebar::Action::ClearBookmarks => self.db.as_ref().zip(self.path.as_ref()).map(|(db, path)| db.clear_bookmarks(path)),
+        };
+        if let Some(Err(e)) = done {
+            self.message = Some((format!("Cannot change the bookmarks: {e}"), Instant::now()));
+        }
+        self.load_bookmarks();
+    }
+
     /// Shows or hides the recent books.
     fn toggle_recents(&mut self) {
         self.show_recents = !self.show_recents;
@@ -323,6 +381,15 @@ impl eframe::App for App {
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
             self.sidebar.toggle();
         }
+        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
+            self.add_bookmark();
+        }
+        // The bookmark button shows its result for a moment.
+        let flash = self.flash.and_then(|(at, ok)| (at.elapsed() < FLASH).then_some(ok));
+        match flash {
+            Some(_) => ui.ctx().request_repaint_after(FLASH),
+            None => self.flash = None,
+        }
         // Back: B or Alt + Left, to where the last link was clicked.
         let back = ui.input(|i| (i.key_pressed(egui::Key::B) && !typing) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
         if back {
@@ -348,11 +415,11 @@ impl eframe::App for App {
         let colors = theme::colors(TEXT_PCT, BACK_PCT);
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
-        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_book: self.book.is_some() };
+        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_book: self.book.is_some(), flash };
         let pressed = self.icons.as_ref().and_then(|icons| bar::show(ui, icons, &colors, &state));
-        let mut toc_block = None;
+        let mut side = None;
         if let Some(book) = self.book.as_ref() {
-            toc_block = self.sidebar.show(ui, book, self.top, &colors);
+            side = self.sidebar.show(ui, book, self.top, &self.bookmarks, &colors);
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
@@ -441,6 +508,7 @@ impl eframe::App for App {
         }
         match pressed {
             Some(bar::Press::Contents) => self.sidebar.toggle(),
+            Some(bar::Press::Bookmark) => self.add_bookmark(),
             Some(bar::Press::Open) => {
                 let ctx = ui.ctx().clone();
                 self.pick(&ctx);
@@ -448,9 +516,9 @@ impl eframe::App for App {
             Some(bar::Press::Recents) => self.toggle_recents(),
             None => {}
         }
-        if let Some(block) = toc_block {
+        if let Some(action) = side {
             let ctx = ui.ctx().clone();
-            self.go(&ctx, block);
+            self.side_action(&ctx, action);
         }
         if self.book.is_some() && self.top != self.saved {
             let wait = self.saved_at.map_or(Duration::ZERO, |t| SAVE_EVERY.saturating_sub(t.elapsed()));

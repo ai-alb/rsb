@@ -14,8 +14,12 @@ pub struct Icon {
 
 pub struct Icons {
     pub toc: Icon,
+    pub bookmark: Icon,
     pub open: Icon,
     pub recent: Icon,
+    /// Shown on the bookmark button after a press: done / not done.
+    pub ok: Icon,
+    pub err: Icon,
 }
 
 fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
@@ -39,7 +43,15 @@ macro_rules! icon {
 
 impl Icons {
     pub fn load(ctx: &egui::Context) -> Icons {
-        Icons { toc: icon!(ctx, "toc"), open: icon!(ctx, "open"), recent: icon!(ctx, "recent") }
+        let err = texture(ctx, "err", include_bytes!("../assets/icons/err.png"));
+        Icons {
+            toc: icon!(ctx, "toc"),
+            bookmark: icon!(ctx, "bookmark"),
+            open: icon!(ctx, "open"),
+            recent: icon!(ctx, "recent"),
+            ok: icon!(ctx, "ok"),
+            err: Icon { normal: err.clone(), hover: err },
+        }
     }
 }
 

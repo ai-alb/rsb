@@ -1,6 +1,6 @@
 [package]
 name = "rsbook"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 rust-version = "1.87"
 
@@ -14,6 +14,8 @@ wgpu = { version = "30", default-features = false, features = ["dx12", "parking_
 roxmltree = "0.21"
 miniz_oxide = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] } # no `jpeg`: JPEG goes through jpeg-decoder
+simplecss = "0.2" # book CSS: selectors and cascade (css.rs)
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] } # one db: positions, recents, thumbnails
 jpeg-decoder = { version = "0.3", default-features = false }
 
 [profile.release]

@@ -55,6 +55,15 @@ pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
             found |= add(file, false);
         }
     }
+    // Bold and italic faces for book CSS; each falls back to everything above, so the family always exists.
+    for (name, file) in [("b", "georgiab.ttf"), ("i", "georgiai.ttf"), ("bi", "georgiaz.ttf")] {
+        let mut list = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            fonts.font_data.insert(file.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+            list.insert(0, file.to_owned());
+        }
+        fonts.families.insert(egui::FontFamily::Name(name.into()), list);
+    }
     ctx.set_fonts(fonts);
     found
 }

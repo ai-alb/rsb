@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::css::Raise;
 use crate::epub::{Block, Book, Link, Span};
 use crate::theme::Colors;
 
@@ -87,18 +88,18 @@ fn is_call_out(block: &Block, span: &Span) -> bool {
     if trimmed.is_empty() || block.text[..span.start].trim().is_empty() {
         return false;
     }
-    is_mark(text) || (span.sup && trimmed.chars().count() <= 8)
+    is_mark(text) || (span.style.raise == Raise::Sup && trimmed.chars().count() <= 8)
 }
 
 /// The call-out of `block` nearest to `pointer` inside the zone around it, if any. `origin`: where the galley sits on screen.
-pub fn call_out_at(book: &Book, block: &Block, galley: &egui::Galley, origin: egui::Pos2, pointer: egui::Pos2) -> Option<Hit> {
+pub fn call_out_at(book: &Book, block: &Block, galley: &egui::Galley, lead: usize, origin: egui::Pos2, pointer: egui::Pos2) -> Option<Hit> {
     let mut best: Option<Hit> = None;
     for span in &block.spans {
         let Some(link) = span.link else { continue };
         if !matches!(book.links.get(link), Some(Link::Block(_))) || !is_call_out(block, span) {
             continue;
         }
-        let first = block.text[..span.start].chars().count();
+        let first = lead + block.text[..span.start].chars().count();
         let last = first + block.text[span.start..span.end].chars().count();
         let a = galley.pos_from_cursor(egui::text::CCursor::new(first));
         let b = galley.pos_from_cursor(egui::text::CCursor::new(last));
@@ -300,7 +301,7 @@ impl Preview {
             .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(PAD_X, PAD_Y))
             .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) });
-        let area = egui::Area::new(egui::Id::new("footnote preview")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("footnote preview")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - pad_x);
                 egui::ScrollArea::vertical().max_height(inner).auto_shrink([false, true]).show(ui, |ui| {

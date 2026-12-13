@@ -1,14 +1,19 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod css;
+mod db;
 mod epub;
 mod fonts;
 mod inline;
 mod note;
 mod pictures;
+mod recents;
 mod scroll;
 mod theme;
+mod view;
+mod walk;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -37,6 +42,10 @@ const HISTORY: usize = 100;
 /// Frames a jump target is held at the top while the blocks above it are measured.
 const SETTLE: u8 = 2;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
+/// Shortest time between frames that only follow the moving mouse (about 30 a second).
+const MOVE_FRAME: Duration = Duration::from_millis(33);
+/// The reading position is written at most this often (and on exit).
+const SAVE_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct App {
@@ -66,6 +75,18 @@ struct App {
     textures: Textures,
     /// Footnote preview.
     note: note::Preview,
+    /// Start of the previous frame.
+    last_frame: Option<Instant>,
+    /// None: the database could not be opened.
+    db: Option<db::Db>,
+    /// Full path of the open book.
+    path: Option<String>,
+    /// First block on screen as last written, and when.
+    saved: usize,
+    saved_at: Option<Instant>,
+    /// The recent books list is shown over the open book.
+    show_recents: bool,
+    recents: recents::Panel,
 }
 
 /// What the pointer did to the text this frame.
@@ -83,6 +104,9 @@ const TEXTURE_KEEP: usize = 24;
 
 impl App {
     fn open(&mut self, ctx: &egui::Context, path: &Path) {
+        self.save();
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let path = path.as_path();
         let result = std::fs::read(path)
             .map_err(|e| format!("Cannot read file: {e}"))
             .and_then(|data| epub::open(&data).map_err(str::to_owned));
@@ -102,7 +126,16 @@ impl App {
                 self.settle = None;
                 self.textures.clear();
                 self.glide = Default::default();
+                self.show_recents = false;
+                self.note.dismiss();
+                self.path = Some(path.to_string_lossy().into_owned());
+                let top = self.remember(&book);
                 self.book = Some(book);
+                self.saved = top;
+                if top > 0 {
+                    self.top = top;
+                    self.jump(ctx, top);
+                }
             }
             Err(e) => self.message = Some((e, Instant::now())),
         }
@@ -110,6 +143,63 @@ impl App {
 }
 
 impl App {
+    /// Adds the book to the recent list, with its cover. Returns the block it was left at.
+    fn remember(&mut self, book: &epub::Book) -> usize {
+        let (Some(db), Some(path)) = (&self.db, &self.path) else { return 0 };
+        let found = db.opened(path, &book.title).and_then(|(position, has_thumb)| {
+            if !has_thumb {
+                if let Some(png) = book.cover.as_deref().and_then(pictures::thumbnail) {
+                    db.set_thumb(path, &png)?;
+                }
+            }
+            Ok(position)
+        });
+        match found {
+            Ok((chapter, block)) => block_at(book, chapter, block),
+            Err(e) => {
+                self.message = Some((format!("Cannot use the database: {e}"), Instant::now()));
+                0
+            }
+        }
+    }
+
+    /// Writes the reading position of the open book.
+    fn save(&mut self) {
+        let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
+        let (chapter, block) = position(book, self.top);
+        let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
+        if let Err(e) = db.save(path, chapter, block, percent as i64) {
+            self.message = Some((format!("Cannot save the reading position: {e}"), Instant::now()));
+        }
+        self.saved = self.top;
+        self.saved_at = Some(Instant::now());
+    }
+
+    /// Reads the recent list again.
+    fn refresh_recents(&mut self) {
+        let Some(db) = &self.db else { return };
+        match db.list() {
+            Ok(list) => self.recents.set(list),
+            Err(e) => self.message = Some((format!("Cannot read the recent books: {e}"), Instant::now())),
+        }
+    }
+
+    fn recents_action(&mut self, ctx: &egui::Context, action: recents::Action) {
+        let done = match action {
+            recents::Action::Open(path) => {
+                self.open(ctx, Path::new(&path));
+                return;
+            }
+            recents::Action::Forget(path) => self.db.as_ref().map(|db| db.forget(&path)),
+            recents::Action::Clear => self.db.as_ref().map(|db| db.clear()),
+        };
+        if let Some(Err(e)) = done {
+            self.message = Some((format!("Cannot change the recent books: {e}"), Instant::now()));
+        }
+        self.refresh_recents();
+        ctx.request_repaint();
+    }
+
     /// A click on link `link` of the open book.
     fn follow(&mut self, ctx: &egui::Context, link: usize) {
         let Some(book) = &self.book else { return };
@@ -139,170 +229,45 @@ impl App {
     }
 }
 
-/// Text size of a block: headings are a third larger.
-fn text_size(block: &epub::Block, body: f32) -> f32 {
-    if block.heading {
-        (body * 4.0 / 3.0).round()
-    } else {
-        body
-    }
-}
-
-/// Height of a block as the layout uses it: picture size, measured height, or a guess from the text length.
-fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32, width: f32) -> f32 {
-    if let Some(n) = block.picture {
-        let p = &book.pictures[n];
-        let w = (p.width as f32 * body / BODY_SIZE).min(width);
-        p.height as f32 * w / p.width as f32
-    } else if measured > 0.0 {
-        measured
-    } else {
-        let size = text_size(block, body);
-        let per_line = (width / (size * 0.5)).max(1.0);
-        (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
-    }
-}
-
-/// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
-/// Returns the first block on screen.
-fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, hits: &mut Hits) -> usize {
-    let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
-    let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
-    let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
-    let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
-    let width = ui.available_width();
-    let clip = ui.clip_rect();
-    let pointer = ui.input(|i| i.pointer.hover_pos());
-    let zoom = body / BODY_SIZE;
-    let mut first = None;
-    let mut used = HashSet::new();
-    let spacing = ui.spacing().item_spacing.y;
-    let origin = ui.cursor().top();
-    let left = ui.cursor().left();
-    // Extra height a chapter start adds: two spaces and the line, each followed by the item spacing.
-    let chapter_gap = CHAPTER_END + 1.0 + CHAPTER_HEAD + 2.0 * spacing;
-    let count = book.blocks.len();
-    // Blocks `lo..hi` are near the window. `before`: height of everything above `lo`, `after`: of everything above `hi`, `y`: of all blocks.
-    let (mut lo, mut hi) = (None, count);
-    let (mut before, mut after, mut y, mut last_y) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
-    let mut far_restore = None;
-    for (i, (block, &height)) in book.blocks.iter().zip(heights.iter()).enumerate() {
-        let gap = if block.chapter_start && i > 0 { chapter_gap } else { 0.0 };
-        let h = guess_height(book, block, height, body, width);
-        let top = origin + y + gap;
-        if lo.is_none() && top + h > clip.top() - NEAR {
-            lo = Some(i);
-            before = y;
-        }
-        if lo.is_some() && hi == count && top >= clip.bottom() + NEAR {
-            hi = i;
-            after = y;
-        }
-        if restore == Some(i) {
-            far_restore = Some(egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, h)));
-        }
-        last_y = y;
-        y += gap + h + spacing;
-    }
-    let lo = lo.unwrap_or_else(|| {
-        before = last_y;
-        count.saturating_sub(1)
-    });
-    if lo > 0 {
-        ui.allocate_space(egui::vec2(width, (before - spacing).max(0.0)));
-    }
-    for (k, (block, height)) in book.blocks[lo..hi].iter().zip(heights[lo..hi].iter_mut()).enumerate() {
-        let i = lo + k;
-        let size = text_size(block, body);
-        // Pictures: natural size times zoom, never wider than the column.
-        let shown = block.picture.map(|n| {
-            let p = &book.pictures[n];
-            let w = (p.width as f32 * zoom).min(width);
-            (n, egui::vec2(w, p.height as f32 * w / p.width as f32))
-        });
-        let guess = guess_height(book, block, *height, body, width);
+/// Where block `top` is, as (chapter, block in chapter): this survives books read by a newer parser better
+/// than one block number.
+fn position(book: &epub::Book, top: usize) -> (i64, i64) {
+    let (mut chapter, mut start) = (0, 0);
+    for (i, block) in book.blocks.iter().enumerate().take(top + 1) {
         if block.chapter_start && i > 0 {
-            ui.add_space(CHAPTER_END);
-            let left = ui.cursor().left();
-            ui.painter().hline(egui::Rangef::new(left, left + width), ui.cursor().top() + 0.5, egui::Stroke::new(1.0, line_color));
-            ui.add_space(1.0 + CHAPTER_HEAD);
-        }
-        let top = ui.cursor().top();
-        let near = top < clip.bottom() + NEAR && top + guess > clip.top() - NEAR;
-        let visible = top < clip.bottom() && top + guess > clip.top();
-        let rect = if !near {
-            ui.allocate_space(egui::vec2(width, guess)).1
-        } else if let Some((n, s)) = shown {
-            used.insert(n);
-            let texture = textures.entry(n).or_insert_with(|| {
-                let image = pictures::decode(&book.pictures[n].data)?;
-                Some(ui.ctx().load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR))
-            });
-            match texture {
-                Some(t) => {
-                    let image = egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), s));
-                    ui.vertical_centered(|ui| ui.add(image)).response.rect
-                }
-                None => ui.allocate_space(egui::vec2(width, guess)).1,
-            }
-        } else if !visible && *height > 0.0 {
-            // Height known and not on screen: nothing to lay out or paint.
-            ui.allocate_space(egui::vec2(width, *height)).1
-        } else {
-            let color = if block.heading { heading_color } else { text_color };
-            let job = inline::job(block, size, LINE, color, link_color, width);
-            let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
-            let (pos, galley, response) = egui::Label::new(galley).layout_in_ui(ui);
-            let rect = response.rect;
-            *height = rect.height();
-            if ui.is_rect_visible(rect) {
-                egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
-                if !block.spans.is_empty() {
-                    let link = |p: egui::Pos2| inline::link_at(block, &galley, p - pos);
-                    if response.hovered() && response.hover_pos().and_then(link).is_some() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if response.clicked() {
-                        if let Some(l) = response.interact_pointer_pos().and_then(link) {
-                            hits.click = Some(l);
-                        }
-                    }
-                    // Note call-out near the pointer: the footnote preview.
-                    if let Some(p) = pointer.filter(|p| rect.expand2(note::zone()).contains(*p)) {
-                        if let Some(hit) = note::call_out_at(book, block, &galley, pos, p) {
-                            if hits.call.is_none_or(|(_, _, d)| hit.2 < d) {
-                                hits.call = Some(hit);
-                            }
-                        }
-                    }
-                }
-            }
-            rect
-        };
-        if first.is_none() && rect.bottom() > clip.top() + 1.0 {
-            first = Some(i);
-        }
-        if restore == Some(i) {
-            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+            chapter += 1;
+            start = i;
         }
     }
-    if hi < count {
-        ui.allocate_space(egui::vec2(width, (y - after - spacing).max(0.0)));
-    }
-    // A jump target far from the window was not laid out: scroll to where it is reserved.
-    if let (Some(rect), Some(r)) = (far_restore, restore) {
-        if r < lo || r >= hi {
-            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
-        }
-    }
-    if textures.len() > TEXTURE_KEEP {
-        textures.retain(|n, _| used.contains(n));
-    }
-    first.unwrap_or(lo)
+    (chapter, top.saturating_sub(start) as i64)
+}
+
+/// The block at a saved (chapter, block in chapter), kept inside that chapter.
+fn block_at(book: &epub::Book, chapter: i64, block: i64) -> usize {
+    let starts: Vec<usize> = book.blocks.iter().enumerate().filter(|(i, b)| *i == 0 || b.chapter_start).map(|(i, _)| i).collect();
+    let n = (chapter.max(0) as usize).min(starts.len().saturating_sub(1));
+    let start = starts.get(n).copied().unwrap_or(0);
+    let end = starts.get(n + 1).copied().unwrap_or(book.blocks.len());
+    (start + block.max(0) as usize).min(end.saturating_sub(1))
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.save();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // A mouse moving over the window asks for a frame per move. Nothing but hover depends on those: wait, so
+        // that moves pile up and fewer frames are drawn (less CPU and GPU).
+        let only_moves = ui.input(|i| {
+            !i.raw.events.is_empty() && !i.pointer.any_down() && i.raw.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)))
+        });
+        if only_moves && !self.glide.active() {
+            if let Some(last) = self.last_frame {
+                std::thread::sleep(MOVE_FRAME.saturating_sub(last.elapsed()));
+            }
+        }
+        self.last_frame = Some(Instant::now());
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             let ctx = ui.ctx().clone();
@@ -319,6 +284,16 @@ impl eframe::App for App {
                 self.glide.stop();
             }
         }
+        // O: the recent books over the open book.
+        if self.book.is_some() && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
+            self.show_recents = !self.show_recents;
+            if self.show_recents {
+                self.note.dismiss();
+                self.glide.stop();
+                self.save();
+                self.refresh_recents();
+            }
+        }
         // Back: B or Alt + Left, to where the last link was clicked.
         let back = ui.input(|i| i.key_pressed(egui::Key::B) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
         if back {
@@ -329,13 +304,16 @@ impl eframe::App for App {
         }
         // Fullscreen: F toggles, Esc leaves it.
         let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none(), i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
-        if key_esc && self.note.is_open() {
+        if key_esc && self.show_recents {
+            self.show_recents = false;
+        } else if key_esc && self.note.is_open() {
             // Esc closes the footnote preview first.
             self.note.dismiss();
         } else if key_f || (key_esc && full) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
         let mut hits = Hits::default();
+        let mut picked = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
@@ -346,14 +324,22 @@ impl eframe::App for App {
                     ui.ctx().request_repaint_after(left);
                 }
             }
-            let Some(book) = &self.book else {
-                ui.centered_and_justified(|ui| ui.label("Drop an EPUB file here."));
+            let Some(book) = self.book.as_ref().filter(|_| !self.show_recents) else {
+                picked = self.recents.show(ui);
                 return;
             };
             // The wheel is left to `scroll::Glide`.
             let source = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
             let mut area = egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).scroll_source(source);
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx())) {
+            // Blocks just above the view get their real height before they scroll in.
+            let mut moved = None;
+            if self.restore.is_none() && self.settle.is_none() && self.width > 0.0 {
+                let by = view::premeasure(ui.ctx(), book, &mut self.heights, self.top, self.size.round(), self.width);
+                if by != 0.0 {
+                    moved = Some(self.glide.shift(by));
+                }
+            }
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx())).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -379,7 +365,7 @@ impl eframe::App for App {
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
-                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut hits);
+                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -409,6 +395,18 @@ impl eframe::App for App {
                 }
             }
         });
+        if let Some(action) = picked {
+            let ctx = ui.ctx().clone();
+            self.recents_action(&ctx, action);
+        }
+        if self.book.is_some() && self.top != self.saved {
+            let wait = self.saved_at.map_or(Duration::ZERO, |t| SAVE_EVERY.saturating_sub(t.elapsed()));
+            if wait.is_zero() {
+                self.save();
+            } else {
+                ui.ctx().request_repaint_after(wait);
+            }
+        }
         if let Some(link) = hits.click {
             let ctx = ui.ctx().clone();
             self.follow(&ctx, link);
@@ -450,8 +448,14 @@ fn main() -> eframe::Result {
             v.selection.stroke.color = theme::SELECTION_TEXT;
             cc.egui_ctx.set_visuals(v);
             let mut app = App { size: BODY_SIZE, ..App::default() };
-            // "Open with" / file dragged onto the exe.
-            if let Some(path) = std::env::args_os().nth(1) {
+            match db::Db::open() {
+                Ok(db) => app.db = Some(db),
+                Err(e) => app.message = Some((format!("Cannot open the database: {e}"), Instant::now())),
+            }
+            app.refresh_recents();
+            // "Open with" / file dragged onto the exe, else the book read last.
+            let last = || app.db.as_ref().and_then(|db| db.last().ok().flatten()).filter(|p| Path::new(p).is_file()).map(std::ffi::OsString::from);
+            if let Some(path) = std::env::args_os().nth(1).or_else(last) {
                 app.open(&cc.egui_ctx, Path::new(&path));
             }
             Ok(Box::new(app))

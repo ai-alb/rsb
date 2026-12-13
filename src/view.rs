@@ -1,0 +1,195 @@
+//! The book column: which blocks are laid out, and how tall the others are taken to be.
+
+use std::collections::HashSet;
+
+use eframe::egui;
+
+use crate::{epub, inline, note, pictures, theme, Hits, Textures};
+use crate::{BACK_PCT, BODY_SIZE, CHAPTER_END, CHAPTER_HEAD, LINE, NEAR, PARAGRAPH, TEXT_PCT, TEXTURE_KEEP};
+
+/// Extra space above a block from the book's margins, over the normal paragraph spacing.
+fn margin(block: &epub::Block, body: f32) -> f32 {
+    ((block.space - PARAGRAPH).max(0.0) * body).round()
+}
+
+/// Measures the not yet measured blocks just above block `top`, before they scroll in. Returns how much taller
+/// they are than guessed, so the view can move by the same amount and the text stays put.
+pub fn premeasure(ctx: &egui::Context, book: &epub::Book, heights: &mut [f32], top: usize, body: f32, width: f32) -> f32 {
+    let (mut above, mut shift) = (0.0_f32, 0.0_f32);
+    for i in (0..top.min(book.blocks.len())).rev() {
+        if above > NEAR {
+            break;
+        }
+        let block = &book.blocks[i];
+        if block.picture.is_none() && heights[i] == 0.0 {
+            let guess = guess_height(book, block, 0.0, body, width);
+            let color = egui::Color32::WHITE;
+            let (job, _) = inline::job(block, body, LINE, color, color, width);
+            heights[i] = ctx.fonts_mut(|fonts| fonts.layout_job(job)).size().y;
+            shift += heights[i] - guess;
+        }
+        above += guess_height(book, block, heights[i], body, width);
+    }
+    shift
+}
+
+/// Height of a block as the layout uses it: picture size, measured height, or a guess from the text length.
+fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32, width: f32) -> f32 {
+    if let Some(n) = block.picture {
+        let p = &book.pictures[n];
+        let w = (p.width as f32 * body / BODY_SIZE).min(width);
+        p.height as f32 * w / p.width as f32
+    } else if measured > 0.0 {
+        measured
+    } else {
+        let size = (body * block.scale).round();
+        let per_line = (width / (size * 0.5)).max(1.0);
+        (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
+    }
+}
+
+/// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
+/// Returns the first block on screen.
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, hits: &mut Hits) -> usize {
+    let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
+    let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
+    let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
+    let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
+    let width = ui.available_width();
+    let clip = ui.clip_rect();
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let zoom = body / BODY_SIZE;
+    let mut first = None;
+    let mut used = HashSet::new();
+    let spacing = ui.spacing().item_spacing.y;
+    let origin = ui.cursor().top();
+    let left = ui.cursor().left();
+    // Extra height a chapter start adds: two spaces and the line.
+    let chapter_gap = CHAPTER_END + 1.0 + CHAPTER_HEAD;
+    let count = book.blocks.len();
+    // Blocks `lo..hi` are near the window. `before`: height of everything above `lo`, `after`: of everything above `hi`, `y`: of all blocks.
+    let (mut lo, mut hi) = (None, count);
+    let (mut before, mut after, mut y, mut last_y) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let mut far_restore = None;
+    for (i, (block, &height)) in book.blocks.iter().zip(heights.iter()).enumerate() {
+        let gap = if block.chapter_start && i > 0 { chapter_gap } else { 0.0 } + margin(block, body);
+        let h = guess_height(book, block, height, body, width);
+        let top = origin + y + gap;
+        if lo.is_none() && top + h > clip.top() - NEAR {
+            lo = Some(i);
+            before = y;
+        }
+        if lo.is_some() && hi == count && top >= clip.bottom() + NEAR {
+            hi = i;
+            after = y;
+        }
+        if restore == Some(i) {
+            far_restore = Some(egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, h)));
+        }
+        last_y = y;
+        y += gap + h + spacing;
+    }
+    let lo = lo.unwrap_or_else(|| {
+        before = last_y;
+        count.saturating_sub(1)
+    });
+    if lo > 0 {
+        ui.allocate_space(egui::vec2(width, (before - spacing).max(0.0)));
+    }
+    for (k, (block, height)) in book.blocks[lo..hi].iter().zip(heights[lo..hi].iter_mut()).enumerate() {
+        let i = lo + k;
+        // Pictures: natural size times zoom, never wider than the column.
+        let shown = block.picture.map(|n| {
+            let p = &book.pictures[n];
+            let w = (p.width as f32 * zoom).min(width);
+            (n, egui::vec2(w, p.height as f32 * w / p.width as f32))
+        });
+        let guess = guess_height(book, block, *height, body, width);
+        if block.chapter_start && i > 0 {
+            ui.add_space(CHAPTER_END);
+            let left = ui.cursor().left();
+            ui.painter().hline(egui::Rangef::new(left, left + width), ui.cursor().top() + 0.5, egui::Stroke::new(1.0, line_color));
+            ui.add_space(1.0 + CHAPTER_HEAD);
+        }
+        ui.add_space(margin(block, body));
+        let top = ui.cursor().top();
+        let near = top < clip.bottom() + NEAR && top + guess > clip.top() - NEAR;
+        let visible = top < clip.bottom() && top + guess > clip.top();
+        let rect = if !near {
+            ui.allocate_space(egui::vec2(width, guess)).1
+        } else if let Some((n, s)) = shown {
+            used.insert(n);
+            let texture = textures.entry(n).or_insert_with(|| {
+                let image = pictures::decode(&book.pictures[n].data)?;
+                Some(ui.ctx().load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR))
+            });
+            match texture {
+                Some(t) => {
+                    let image = egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), s));
+                    ui.vertical_centered(|ui| ui.add(image)).response.rect
+                }
+                None => ui.allocate_space(egui::vec2(width, guess)).1,
+            }
+        } else if !visible && *height > 0.0 {
+            // Height known and not on screen: nothing to lay out or paint.
+            ui.allocate_space(egui::vec2(width, *height)).1
+        } else {
+            let color = if block.heading { heading_color } else { text_color };
+            let (job, lead) = inline::job(block, body, LINE, color, link_color, width);
+            let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+            // The whole column is taken, so that centred and right aligned rows have their place.
+            let mut sense = egui::Sense::click_and_drag();
+            sense -= egui::Sense::FOCUSABLE;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, galley.size().y), sense);
+            let pos = match galley.job.halign {
+                egui::Align::LEFT => rect.left_top(),
+                egui::Align::Center => rect.center_top(),
+                egui::Align::RIGHT => rect.right_top(),
+            };
+            *height = rect.height();
+            if ui.is_rect_visible(rect) {
+                egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
+                if block.spans.iter().any(|s| s.link.is_some()) {
+                    let text_rect = galley.rect.translate(pos.to_vec2()).expand(6.0);
+                    let link = |p: egui::Pos2| if text_rect.contains(p) { inline::link_at(block, &galley, lead, p - pos) } else { None };
+                    if response.hovered() && response.hover_pos().and_then(link).is_some() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if response.clicked() {
+                        if let Some(l) = response.interact_pointer_pos().and_then(link) {
+                            hits.click = Some(l);
+                        }
+                    }
+                    // Note call-out near the pointer: the footnote preview.
+                    if let Some(p) = pointer.filter(|p| rect.expand2(note::zone()).contains(*p)) {
+                        if let Some(hit) = note::call_out_at(book, block, &galley, lead, pos, p) {
+                            if hits.call.is_none_or(|(_, _, d)| hit.2 < d) {
+                                hits.call = Some(hit);
+                            }
+                        }
+                    }
+                }
+            }
+            rect
+        };
+        if first.is_none() && rect.bottom() > clip.top() + 1.0 {
+            first = Some(i);
+        }
+        if restore == Some(i) {
+            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
+    if hi < count {
+        ui.allocate_space(egui::vec2(width, (y - after - spacing).max(0.0)));
+    }
+    // A jump target far from the window was not laid out: scroll to where it is reserved.
+    if let (Some(rect), Some(r)) = (far_restore, restore) {
+        if r < lo || r >= hi {
+            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
+    if textures.len() > TEXTURE_KEEP {
+        textures.retain(|n, _| used.contains(n));
+    }
+    first.unwrap_or(lo)
+}

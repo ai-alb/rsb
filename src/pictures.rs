@@ -35,12 +35,24 @@ pub fn probe(data: Vec<u8>) -> Option<Picture> {
     ok.then_some(Picture { data, width, height })
 }
 
-pub fn decode(data: &[u8]) -> Option<egui::ColorImage> {
-    let mut img = if is_jpeg(data) {
-        jpeg(data)?
+/// A small PNG of a cover, at most 96 x 144 pixels.
+pub fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let img = load(data)?.thumbnail(96, 144).into_rgb8();
+    let mut png = Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+fn load(data: &[u8]) -> Option<image::DynamicImage> {
+    if is_jpeg(data) {
+        jpeg(data)
     } else {
-        image::load_from_memory_with_format(data, image::ImageFormat::Png).ok()?
-    };
+        image::load_from_memory_with_format(data, image::ImageFormat::Png).ok()
+    }
+}
+
+pub fn decode(data: &[u8]) -> Option<egui::ColorImage> {
+    let mut img = load(data)?;
     if img.width() > TEXTURE_SIDE || img.height() > TEXTURE_SIDE {
         img = img.thumbnail(TEXTURE_SIDE, TEXTURE_SIDE);
     }

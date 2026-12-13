@@ -135,8 +135,9 @@ pub struct Lexicon {
 }
 
 /// The words of a dictionary file, and the other way of writing each (`Paris` also as `paris`, `cat` also as `Cat`; html `grow`).
-fn read_dictionary(text: &str) -> HashMap<String, Entry> {
-    let Json::Obj(map) = g2p::read(text) else { return HashMap::new() };
+fn read_dictionary(text: &str, name: &str) -> Result<HashMap<String, Entry>, String> {
+    let unreadable = || format!("{name} is not readable");
+    let Json::Obj(map) = g2p::read(text) else { return Err(unreadable()) };
     let mut d: HashMap<String, Entry> = HashMap::new();
     for (word, value) in map {
         let entry = match value {
@@ -169,12 +170,15 @@ fn read_dictionary(text: &str) -> HashMap<String, Entry> {
     for (k, v) in more {
         d.entry(k).or_insert(v);
     }
-    d
+    if d.is_empty() {
+        return Err(unreadable());
+    }
+    Ok(d)
 }
 
 impl Lexicon {
-    pub fn load(gold: &str, silver: &str) -> Lexicon {
-        Lexicon { golds: read_dictionary(gold), silvers: read_dictionary(silver) }
+    pub fn load(gold: &str, silver: &str) -> Result<Lexicon, String> {
+        Ok(Lexicon { golds: read_dictionary(gold, "gb_gold.json")?, silvers: read_dictionary(silver, "gb_silver.json")? })
     }
 
     fn has(&self, word: &str) -> bool {

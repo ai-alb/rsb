@@ -104,16 +104,18 @@ fn string(c: &mut Peekable<Chars>) -> String {
     s
 }
 
-/// The model's input for the start of `text`: the ids of its phonemes with the 0 pad at both ends, cut at a space when they are more
-/// than `MOST`. `names`: the model for the words that no dictionary has.
-pub fn ids(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>, names: &mut Names) -> Vec<i64> {
+/// The phonemes of `text` that the model knows, each with its id. `names`: the model for the words that no dictionary has.
+pub fn sounds(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>, names: &mut Names) -> Vec<(char, i64)> {
     let id = |ch: char| match vocab.get(ch.to_string().as_str()) {
         Some(Json::Num(n)) => Some(*n as i64),
         _ => None,
     };
     let said = phonemizer.phonemize(&numbers::fix_times(text), Some(names));
-    // (character, id) of what the model knows; the rest is left out.
-    let known: Vec<(char, i64)> = said.chars().filter_map(|c| id(c).map(|i| (c, i))).collect();
+    said.chars().filter_map(|c| id(c).map(|i| (c, i))).collect()
+}
+
+/// The model's input: the ids with the 0 pad at both ends, cut at a space when they are more than `MOST`.
+pub fn pack(known: &[(char, i64)]) -> Vec<i64> {
     let mut keep = known.len();
     if keep + 1 > MOST {
         keep = MOST - 1;

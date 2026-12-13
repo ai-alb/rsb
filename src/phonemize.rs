@@ -223,6 +223,26 @@ fn resolve(tokens: &mut [Token]) {
     }
 }
 
+/// Joined letters and full-width letters and digits as plain ones, the part of NFKC that books have (html `normalize`).
+fn plain_letters(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{FB00}' => out.push_str("ff"),
+            '\u{FB01}' => out.push_str("fi"),
+            '\u{FB02}' => out.push_str("fl"),
+            '\u{FB03}' => out.push_str("ffi"),
+            '\u{FB04}' => out.push_str("ffl"),
+            '\u{FB05}' | '\u{FB06}' => out.push_str("st"),
+            '\u{FF10}'..='\u{FF19}' | '\u{FF21}'..='\u{FF3A}' | '\u{FF41}'..='\u{FF5A}' => {
+                out.push(char::from_u32(c as u32 - 0xFEE0).unwrap_or(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// The text cut at the digits: `3rd` is `3` and `rd`.
 fn digit_runs(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -244,7 +264,7 @@ fn digit_runs(s: &str) -> Vec<&str> {
 
 impl Phonemizer {
     pub fn load(gold: &str, silver: &str, tags: &str) -> Result<Phonemizer, String> {
-        Ok(Phonemizer { lexicon: Lexicon::load(gold, silver), tags: Tags::load(tags)? })
+        Ok(Phonemizer { lexicon: Lexicon::load(gold, silver)?, tags: Tags::load(tags)? })
     }
 
     /// The tokens of the text with their tags: the rule tag, or the perceptron's for a word it knows (html `tokenize` of the class).
@@ -265,6 +285,7 @@ impl Phonemizer {
     /// One sentence as phonemes, with a space where the text has one (html `MisakiEnglish.phonemize`). `names`: the model for the
     /// words no dictionary has; without it they stay silent.
     pub fn phonemize(&self, text: &str, mut names: Option<&mut Names>) -> String {
+        let text = plain_letters(text);
         let mut items = retokenize(self.tag(text.trim_start()));
         let mut ctx = Ctx { future_vowel: None, future_to: false };
         for at in (0..items.len()).rev() {

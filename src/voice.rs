@@ -2,7 +2,7 @@
 //! dialog that steer it are `bar.rs` and `readbox.rs`.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use ort::environment::Environment;
 use ort::session::Session;
-use ort::value::Tensor;
 
+use crate::chunks::{self, Chunk, Maker, Sentence};
 use crate::db::Db;
 use crate::g2p::{self, Json};
 use crate::names::Names;
@@ -22,7 +22,7 @@ use crate::scroll::Glide;
 /// Read aloud keeps the sentence this far down the view, as a share of its height (html `ttsScrollTo`: a quarter).
 const READ_LINE: f32 = 0.25;
 /// Samples per second of the model's audio.
-const RATE: usize = 24_000;
+pub const RATE: usize = 24_000;
 /// A voice of the model: its position in the voice list of `config.json` and its name in the dialog.
 pub struct Choice {
     pub id: i64,
@@ -34,7 +34,7 @@ pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, fe
 /// What the dialog lets the user set (html `#rsp`, `#rvl`).
 pub const SPEED: RangeInclusive<f32> = 0.5..=2.0;
 pub const VOLUME: RangeInclusive<f32> = 0.0..=100.0;
-/// Speed (the model's `speed` input) is read when a sentence is made, volume when its sound starts. Defaults: speed 1.0,
+/// Speed (the model's `speed` input) is read when a call is asked for (one ahead), volume when its sound starts. Defaults: speed 1.0,
 /// volume 10 % (html `DEF`, user 2026-12-13); the user's own values are kept in the database (`settings.rs`).
 static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static VOLUME_NOW: AtomicU32 = AtomicU32::new(10.0f32.to_bits());
@@ -131,7 +131,7 @@ impl Voice {
         self.job = None;
     }
 
-    /// Reads `blocks` (block number, text) on its own thread, sentence after sentence.
+    /// Reads `blocks` (block number, text) on its own thread.
     pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>) {
         self.stop();
         self.seen = 0;
@@ -208,24 +208,6 @@ pub fn place(reading: &mut Option<Reading>, seen: &mut bool, spot: Option<(f32, 
     }
 }
 
-/// Cuts a block at sentence ends; a long sentence also at a comma or a space.
-fn sentences(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut start, mut end_mark) = (0, false);
-    for (i, ch) in text.char_indices() {
-        let long = i - start;
-        if ch.is_whitespace() && (end_mark || long > 250 || (long > 150 && text[..i].ends_with(','))) {
-            out.push(&text[start..i]);
-            start = i;
-        }
-        // A closing quote or bracket keeps the sentence end before it.
-        end_mark = matches!(ch, '.' | '!' | '?' | '\u{2026}') || (end_mark && matches!(ch, '"' | '\'' | ')' | '\u{201D}' | '\u{2019}'));
-    }
-    out.push(&text[start..]);
-    out.retain(|s| s.chars().any(char::is_alphabetic));
-    out
-}
-
 fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &Control, ctx: &egui::Context) -> Result<(), String> {
     let files = FILES.map(|name| folder.join(name));
     for file in &files {
@@ -240,66 +222,160 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
     let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
     let env = environment(&dll)?;
     let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
-    let mut session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
-    let mut names = Names::load(env, &names_model, &read(&names_json)?)?;
+    let session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
+    let names = Names::load(env, &names_model, &read(&names_json)?)?;
+    let mut maker = Maker { session, names, phonemizer, vocab, voice };
     // Each sentence with its place in the block text, in bytes.
-    let list: Vec<(usize, &str, usize)> = blocks
+    let list: Vec<Sentence> = blocks
         .iter()
-        .flat_map(|(n, text)| {
-            let base = text.as_ptr() as usize;
-            sentences(text).into_iter().map(move |s| (*n, s, s.as_ptr() as usize - base))
+        .flat_map(|(block, whole)| {
+            let base = whole.as_ptr() as usize;
+            chunks::sentences(whole).into_iter().map(move |s| {
+                let from = s.as_ptr() as usize - base;
+                Sentence { block: *block, whole: whole.as_str(), from, to: from + s.len() }
+            })
         })
         .collect();
-    let stopped = || control.stop.load(Ordering::Relaxed);
-    let mut at = 0;
-    let mut first = true;
-    while let Some(&(block, text, offset)) = list.get(at) {
-        if stopped() {
-            break;
-        }
-        let ids = g2p::ids(text, &phonemizer, &vocab, &mut names);
-        if ids.len() > 2 {
-            let wave = synthesize(&mut session, ids, voice, speed())?;
-            let samples = trim(&wave);
-            let length = Duration::from_millis((samples.len() * 1000 / RATE) as u64 + 250);
-            // Made when the sound starts, so that it has the volume the user has set then. Kept until `silence`.
-            let mut sound: Vec<u8>;
-            // The view follows when the sound starts, not while it is made.
-            control.block.store(block, Ordering::Relaxed);
-            control.from.store(offset, Ordering::Relaxed);
-            control.to.store(offset + text.len(), Ordering::Relaxed);
-            control.first.store(first, Ordering::Relaxed);
-            control.count.fetch_add(1, Ordering::Release);
-            ctx.request_repaint();
-            first = false;
-            let mut began: Option<Instant> = None;
-            while !stopped() && control.skip.load(Ordering::Relaxed) == 0 {
-                if control.paused.load(Ordering::Relaxed) {
-                    // Play again starts the sentence from its beginning.
-                    if began.take().is_some() {
-                        silence();
-                    }
-                } else if let Some(t) = began {
-                    if t.elapsed() >= length {
-                        break;
-                    }
-                } else {
-                    sound = wav(samples, volume() / 100.0);
-                    play(&sound)?;
-                    began = Some(Instant::now());
+    let list = list.as_slice();
+    std::thread::scope(|scope| {
+        let (ask, asked) = mpsc::channel::<(usize, f32)>();
+        let (give, made) = mpsc::channel();
+        // Ends when `ask` is dropped, at the end of `perform`.
+        scope.spawn(move || {
+            for (from, speed) in asked {
+                if give.send(maker.make(list, from, speed)).is_err() {
+                    break;
                 }
-                std::thread::sleep(Duration::from_millis(30));
             }
-            // Before `sound` is dropped.
-            silence();
+        });
+        perform(ask, made, list, control, ctx)
+    })
+}
+
+/// The WAV that Windows plays from. It is silenced before the memory goes, on every way out.
+struct Playing(Vec<u8>);
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        silence();
+    }
+}
+
+/// Plays the calls one after the other and does what the controls say. Each next call is asked for while one plays.
+fn perform(
+    ask: Sender<(usize, f32)>,
+    made: Receiver<Result<Chunk, String>>,
+    list: &[Sentence],
+    control: &Control,
+    ctx: &egui::Context,
+) -> Result<(), String> {
+    let gone = || "the voice engine stopped".to_owned();
+    // The sentence to read from, and the one that is heard.
+    let (mut at, mut now) = (0, 0);
+    // The call that starts at `at`, the one made ahead, and the start of the one that is being made.
+    let (mut chunk, mut next): (Option<Chunk>, Option<Chunk>) = (None, None);
+    let mut asked: Option<usize> = None;
+    let mut began: Option<Instant> = None;
+    let mut told: Option<usize> = None;
+    // The view may jump to the sentence: the first one, or the one after Previous / Next.
+    let mut jump = true;
+    let mut sound = Playing(Vec::new());
+    let mut tell = |heard: usize, jump: &mut bool| {
+        let Some(s) = list.get(heard) else { return };
+        if told == Some(heard) && !*jump {
+            return;
         }
-        at = match control.skip.swap(0, Ordering::Relaxed) {
-            0 => at + 1,
-            by => {
-                first = true;
-                at.saturating_add_signed(by)
+        told = Some(heard);
+        control.block.store(s.block, Ordering::Relaxed);
+        control.from.store(s.from, Ordering::Relaxed);
+        control.to.store(s.to, Ordering::Relaxed);
+        control.first.store(*jump, Ordering::Relaxed);
+        control.count.fetch_add(1, Ordering::Release);
+        ctx.request_repaint();
+        *jump = false;
+    };
+    while !control.stop.load(Ordering::Relaxed) && at < list.len() {
+        loop {
+            match made.try_recv() {
+                Ok(Ok(done)) => {
+                    if asked == Some(done.from) {
+                        asked = None;
+                    }
+                    next = Some(done);
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Err(gone()),
             }
-        };
+        }
+        if chunk.is_none() && next.as_ref().is_some_and(|c| c.from == at && c.speed == speed()) {
+            chunk = next.take();
+        }
+        let by = control.skip.swap(0, Ordering::Relaxed);
+        if by != 0 {
+            silence();
+            at = now.saturating_add_signed(by);
+            now = at;
+            (chunk, began, jump) = (None, None, true);
+            continue;
+        }
+        let paused = control.paused.load(Ordering::Relaxed);
+        // Where the next call starts, once this one is over; `drop_call`: this one no longer starts at `at`.
+        let (mut done, mut drop_call) = (None, false);
+        match (&chunk, began) {
+            (Some(c), Some(t)) => {
+                if paused {
+                    // Play again starts the sentence that was heard from its beginning.
+                    silence();
+                    began = None;
+                    if now != at {
+                        at = now;
+                        drop_call = true;
+                    }
+                } else if t.elapsed() >= c.length() + c.pause {
+                    done = Some(c.end);
+                } else {
+                    now = c.heard(t.elapsed().as_secs_f32() / c.length().as_secs_f32().max(0.001));
+                    tell(now, &mut jump);
+                }
+            }
+            (Some(c), None) => {
+                if c.samples.is_empty() {
+                    done = Some(c.end);
+                } else {
+                    now = at;
+                    tell(now, &mut jump);
+                    if !paused {
+                        sound = Playing(wav(&c.samples, volume() / 100.0));
+                        play(&sound.0)?;
+                        began = Some(Instant::now());
+                    }
+                }
+            }
+            (None, _) => {
+                if asked != Some(at) {
+                    ask.send((at, speed())).map_err(|_| gone())?;
+                    asked = Some(at);
+                }
+            }
+        }
+        if drop_call {
+            chunk = None;
+        }
+        if let Some(end) = done {
+            silence();
+            at = end;
+            now = end;
+            (chunk, began) = (None, None);
+            continue;
+        }
+        if let Some(c) = &chunk {
+            if c.end < list.len() && asked != Some(c.end) && next.as_ref().is_none_or(|n| n.from != c.end || n.speed != speed()) {
+                ask.send((c.end, speed())).map_err(|_| gone())?;
+                asked = Some(c.end);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(30));
     }
     Ok(())
 }
@@ -312,24 +388,6 @@ fn environment(dll: &Path) -> Result<&'static Environment, String> {
     // Loaded by full path, so that an older copy in the Windows folder is never picked up.
     let env = ort::init_from(dll).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
     Ok(ENV.get_or_init(|| env))
-}
-
-fn synthesize(session: &mut Session, input: Vec<i64>, voice: i64, speed: f32) -> Result<Vec<f32>, String> {
-    let ids = Tensor::from_array(([1usize, input.len()], input)).map_err(|e| e.to_string())?;
-    let speed = Tensor::from_array(([1usize], vec![speed])).map_err(|e| e.to_string())?;
-    let voice = Tensor::from_array(([1usize], vec![voice])).map_err(|e| e.to_string())?;
-    let out = session.run(ort::inputs!["input_ids" => ids, "speed" => speed, "voice" => voice]).map_err(|e| e.to_string())?;
-    let (_, wave) = out["waveform"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
-    Ok(wave.to_vec())
-}
-
-/// Cuts the model's own silence, keeping 40 ms before the first sound and 120 ms after the last.
-fn trim(wave: &[f32]) -> &[f32] {
-    let loud = |s: &f32| s.abs() >= 0.01;
-    let (Some(first), Some(last)) = (wave.iter().position(loud), wave.iter().rposition(loud)) else { return wave };
-    let start = first.saturating_sub(RATE * 40 / 1000);
-    let end = (last + 1 + RATE * 120 / 1000).min(wave.len());
-    &wave[start..end]
 }
 
 /// A 16-bit mono WAV file in memory. `gain`: 1.0 = as the model made it.

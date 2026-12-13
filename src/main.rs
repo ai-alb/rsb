@@ -4,6 +4,7 @@ mod actions;
 mod bar;
 mod contents;
 mod css;
+mod chunks;
 mod db;
 mod define;
 mod display;

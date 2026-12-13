@@ -415,11 +415,14 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    let vb = egui::ViewportBuilder::default()
+    let mut vb = egui::ViewportBuilder::default()
         .with_title("rsbk")
         .with_inner_size([1000.0, 700.0])
         .with_min_inner_size([360.0, 500.0])
         .with_drag_and_drop(true);
+    if let Some(icon) = window_icon() {
+        vb = vb.with_icon(icon);
+    }
     let mut wgpu_cfg = eframe::egui_wgpu::WgpuConfiguration::default();
     // DX12 only: the other wgpu backends are not compiled in (Cargo.toml)
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_cfg.wgpu_setup {
@@ -461,4 +464,11 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Window / taskbar icon (the exe file icon comes from `build.rs`).
+fn window_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory_with_format(include_bytes!("../assets/app_icon.png"), image::ImageFormat::Png).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData { rgba: img.into_raw(), width, height })
 }

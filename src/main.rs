@@ -13,6 +13,7 @@ mod note;
 mod pictures;
 mod recents;
 mod scroll;
+mod settings;
 mod sidebar;
 mod theme;
 mod view;
@@ -99,6 +100,8 @@ struct App {
     sidebar: sidebar::Sidebar,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
+    /// Hand-made settings as last written.
+    stored: settings::Stored,
     /// Result of the last bookmark press, shown on the bar button for `FLASH`.
     flash: Option<(Instant, bool)>,
     icons: Option<icons::Icons>,
@@ -350,6 +353,7 @@ fn block_at(book: &epub::Book, chapter: i64, block: i64) -> usize {
 impl eframe::App for App {
     fn on_exit(&mut self) {
         self.save();
+        self.save_settings();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -552,6 +556,7 @@ impl eframe::App for App {
                 ui.ctx().request_repaint_after(wait);
             }
         }
+        self.keep_settings(ui.ctx());
         if let Some(link) = hits.click {
             let ctx = ui.ctx().clone();
             self.follow(&ctx, link);
@@ -591,6 +596,7 @@ fn main() -> eframe::Result {
                 Ok(db) => app.db = Some(db),
                 Err(e) => app.message = Some((format!("Cannot open the database: {e}"), Instant::now())),
             }
+            app.load_settings();
             app.refresh_recents();
             // "Open with" / file dragged onto the exe, else the book read last.
             let last = || app.db.as_ref().and_then(|db| db.last().ok().flatten()).filter(|p| Path::new(p).is_file()).map(std::ffi::OsString::from);

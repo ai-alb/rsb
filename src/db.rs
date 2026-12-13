@@ -1,4 +1,4 @@
-//! One SQLite file, `%APPDATA%\\rsbk\\rsbk.db`: recent books, reading positions, small covers.
+//! One SQLite file, `%APPDATA%\\rsbk\\rsbk.db`: recent books, reading positions, small covers, bookmarks, settings.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -75,10 +75,20 @@ impl Db {
              block INTEGER NOT NULL DEFAULT 0, percent INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL, thumb BLOB); \
              CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, path TEXT NOT NULL, chapter INTEGER NOT NULL, block INTEGER NOT NULL, \
              title TEXT NOT NULL, snippet TEXT NOT NULL, percent INTEGER NOT NULL, created INTEGER NOT NULL); \
-             CREATE INDEX IF NOT EXISTS bookmarks_path ON bookmarks (path)",
+             CREATE INDEX IF NOT EXISTS bookmarks_path ON bookmarks (path); \
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         )
         .map_err(|e| e.to_string())?;
         Ok(Db(c))
+    }
+
+    pub fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.0.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", params![key, value])?;
+        Ok(())
     }
 
     /// Puts the book on top of the recent list. Returns the saved (chapter, block in chapter) and whether a cover is stored.

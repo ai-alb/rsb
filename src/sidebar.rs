@@ -45,7 +45,7 @@ pub struct Sidebar {
     /// "Remove all bookmarks" was pressed once and waits for a second press.
     confirm: bool,
     /// Width chosen by dragging; None = the default.
-    width: Option<f32>,
+    pub width: Option<f32>,
     /// Where the panel was last drawn.
     rect: Option<egui::Rect>,
 }

@@ -121,6 +121,13 @@ impl Maker {
     pub fn make(&mut self, list: &[Sentence], from: usize, speed: f32) -> Result<Chunk, String> {
         let Some(&first) = list.get(from) else { return Err("no sentence to read".to_owned()) };
         let same = |s: &&Sentence| s.block == first.block;
+        if dots(&first.whole[first.from..first.to]) {
+            // No sound, a pause like the end of a sentence (the pause of a call has the silence of its sound in it: `LEAD`, `TAIL`).
+            let ms = pause(".", false).as_millis() as usize + LEAD + TAIL;
+            let samples = vec![0.0; RATE * ms / 1000];
+            let marks = vec![samples.len() as f32 / RATE as f32];
+            return Ok(Chunk { from, end: from + 1, speed, word: None, marks, samples, words: Vec::new(), pause: Duration::ZERO });
+        }
         let mut end = from + 1;
         let mut sounds = self.sounds(&first.whole[first.from..first.to]);
         let mut ends = vec![sounds.len()];
@@ -323,11 +330,17 @@ fn abbreviation(before: &str, after: &str) -> bool {
         && after.trim_start().chars().next().is_some_and(char::is_lowercase)
 }
 
-/// The sentences of a block: `cut` without the parts that have no letter.
+/// The sentences of a block: `cut` without the parts that have no letter, except a part of only full stops (`......`).
 pub fn sentences(text: &str) -> Vec<&str> {
     let mut out = cut(text);
-    out.retain(|s| s.chars().any(char::is_alphabetic));
+    out.retain(|s| s.chars().any(char::is_alphabetic) || dots(s));
     out
+}
+
+/// A part of only full stops: two or more, or `…`.
+fn dots(text: &str) -> bool {
+    let t = text.trim();
+    t.chars().all(|c| c == '.' || c == '\u{2026}') && (t.chars().count() >= 2 || t.contains('\u{2026}'))
 }
 
 /// The silence after a call, by how its text ends. Placeholder values until the user has listened.

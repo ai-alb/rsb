@@ -151,6 +151,10 @@ impl Maker {
             let mut sounds = Vec::new();
             for p in &list[lo..=from] {
                 if !text.is_empty() {
+                    // A heading has no full stop: without one the next sentence starts in the middle of it (`In` reads as a name).
+                    if !text.ends_with(['.', '!', '?', '\u{2026}', '"', '\'', ')', '\u{201D}', '\u{2019}']) {
+                        text.push('.');
+                    }
                     text.push(' ');
                 }
                 text.push_str(p.whole[p.from..p.to].trim());
@@ -262,8 +266,8 @@ impl Maker {
     }
 }
 
-/// Cuts a block at sentence ends; a long sentence also at a comma, a dash or a space.
-pub fn sentences(text: &str) -> Vec<&str> {
+/// Cuts a block at sentence ends; a long sentence also at a comma, a dash or a space. Every part is kept.
+pub fn cut(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut end_mark) = (0, false);
     for (i, ch) in text.char_indices() {
@@ -276,6 +280,12 @@ pub fn sentences(text: &str) -> Vec<&str> {
         end_mark = matches!(ch, '.' | '!' | '?' | '\u{2026}') || (end_mark && matches!(ch, '"' | '\'' | ')' | '\u{201D}' | '\u{2019}'));
     }
     out.push(&text[start..]);
+    out
+}
+
+/// The sentences of a block: `cut` without the parts that have no letter.
+pub fn sentences(text: &str) -> Vec<&str> {
+    let mut out = cut(text);
     out.retain(|s| s.chars().any(char::is_alphabetic));
     out
 }

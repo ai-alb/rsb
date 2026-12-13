@@ -110,7 +110,20 @@ pub fn sounds(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>
         Some(Json::Num(n)) => Some(*n as i64),
         _ => None,
     };
-    let said = phonemizer.phonemize(&numbers::fix_times(&crate::years::fix_years(&numbers::fix_ranges(text))), Some(names));
+    let text = numbers::fix_times(&crate::years::fix_years(&numbers::fix_ranges(text)));
+    // One sentence at a time, as the html does: a line in capitals among other sentences is still a line in capitals.
+    let mut said = String::new();
+    for part in crate::chunks::cut(&text) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let ps = phonemizer.phonemize(part, Some(&mut *names));
+        if !said.is_empty() && !ps.is_empty() {
+            said.push(' ');
+        }
+        said.push_str(&ps);
+    }
     said.chars().filter_map(|c| id(c).map(|i| (c, i))).collect()
 }
 

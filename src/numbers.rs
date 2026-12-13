@@ -100,11 +100,11 @@ pub fn ordinal(mut words: Vec<String>) -> Vec<String> {
     words
 }
 
-/// Four digits as a year: 1984 - nineteen eighty-four, 1905 - nineteen oh five, 1900 - nineteen hundred, 2005 - two thousand and five.
+/// Four digits as a year: 1984 - nineteen eighty-four, 1905 - nineteen oh five, 1900 - nineteen hundred, 2005 - two thousand and five, 2010 - two thousand and ten (British, to 2019).
 pub fn year(digits: &str) -> Vec<String> {
     let n: usize = digits.parse().unwrap_or(0);
     let (high, low) = (n / 100, n % 100);
-    if high == 0 || (high % 10 == 0 && low < 10) {
+    if high == 0 || (high % 10 == 0 && low < 10) || (2001..=2019).contains(&n) {
         return cardinal(digits);
     }
     let mut out = cardinal(&high.to_string());

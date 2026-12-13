@@ -138,7 +138,7 @@ impl eframe::App for App {
         // Not known while only part of the book is in.
         let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, voice_busy: self.voice.busy(), settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -364,6 +364,9 @@ impl eframe::App for App {
             look::set_theme((look::theme() as i32 + top_bar.theme_wheel).rem_euclid(n) as usize);
             theme::apply(ui.ctx());
         }
+        if let Some(e) = self.voice.poll() {
+            self.message = Some((e, Instant::now()));
+        }
         match pressed {
             // A click on the button while the panel is only peeking keeps it open.
             Some(bar::Press::Contents) => {
@@ -397,6 +400,7 @@ impl eframe::App for App {
                 self.search.close();
                 self.display.open = !self.display.open;
             }
+            Some(bar::Press::Voice) => self.voice.test(ui.ctx()),
             Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}
         }

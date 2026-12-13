@@ -29,6 +29,7 @@ mod settings;
 mod sidebar;
 mod theme;
 mod view;
+mod voice;
 mod walk;
 mod widgets;
 
@@ -130,6 +131,8 @@ struct App {
     display: display::Display,
     /// The settings window: shortcuts and library settings.
     prefs: prefs::Prefs,
+    /// Read aloud.
+    voice: voice::Voice,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
     /// Hand-made settings as last written.

@@ -15,6 +15,7 @@ pub struct Icons {
     pub library: egui::TextureHandle,
     pub find: egui::TextureHandle,
     pub display: egui::TextureHandle,
+    pub voice: egui::TextureHandle,
     /// The settings window button (design.md: gear C).
     pub gear: egui::TextureHandle,
     /// The theme button shows the current theme: dark, normal, bright.
@@ -58,6 +59,7 @@ impl Icons {
             library: icon!(ctx, "library"),
             find: icon!(ctx, "find"),
             display: icon!(ctx, "display"),
+            voice: icon!(ctx, "voice"),
             gear: icon!(ctx, "gear"),
             theme_dark: icon!(ctx, "theme_dark"),
             theme_normal: icon!(ctx, "theme_normal"),

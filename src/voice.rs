@@ -1,0 +1,134 @@
+//! Read aloud, first step: a fixed sentence through `onnxruntime.dll` and Paradee, both from the `tts` folder.
+
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use eframe::egui;
+use ort::session::Session;
+use ort::value::Tensor;
+
+use crate::db::Db;
+
+/// Samples per second of the model's audio.
+const RATE: usize = 24_000;
+/// Position of `bf_isabella` in the voice list of the model's `config.json`.
+const VOICE: i64 = 1;
+/// Phoneme ids of the test sentence, with the 0 pad at both ends:
+/// ɹˈiːd əlˈWd ɪz ɹˈɛdi. ðˈɪs ɪz ðə vˈYs ju ʧˈQz, spˈiːkɪŋ at nˈɔːməl spˈiːd.
+const TEST: &[i64] = &[0, 123, 156, 51, 158, 46, 16, 83, 54, 156, 39, 46, 16, 102, 68, 16, 123, 156, 86, 46, 51, 4, 16, 81, 156, 102, 61, 16, 102, 68, 16, 81, 83, 16, 64, 156, 41, 61, 16, 52, 63, 16, 133, 156, 33, 68, 3, 16, 61, 58, 156, 51, 158, 53, 102, 112, 16, 43, 62, 16, 56, 156, 76, 158, 55, 83, 54, 16, 61, 58, 156, 51, 158, 46, 4, 0];
+
+#[derive(Default)]
+pub struct Voice {
+    job: Option<Receiver<Result<(), String>>>,
+}
+
+impl Voice {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Speaks the test sentence on its own thread. A press while it runs does nothing.
+    pub fn test(&mut self, ctx: &egui::Context) {
+        if self.busy() {
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(speak());
+            ctx.request_repaint();
+        });
+        self.job = Some(receive);
+    }
+
+    /// The error of a finished attempt, once.
+    pub fn poll(&mut self) -> Option<String> {
+        let done = match self.job.as_ref()?.try_recv() {
+            Ok(done) => done,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("the voice engine stopped".to_owned()),
+        };
+        self.job = None;
+        done.err().map(|e| format!("Read aloud: {e}"))
+    }
+}
+
+fn speak() -> Result<(), String> {
+    let folder = Db::folder().join("tts");
+    let dll = folder.join("onnxruntime.dll");
+    let model = folder.join("paradee.onnx");
+    for file in [&dll, &model] {
+        if !file.is_file() {
+            return Err(format!("file not found: {}", file.display()));
+        }
+    }
+    let wave = synthesize(&dll, &model)?;
+    play(&wav(trim(&wave)))
+}
+
+fn synthesize(dll: &Path, model: &Path) -> Result<Vec<f32>, String> {
+    // Loaded by full path, so that an older copy in the Windows folder is never picked up.
+    let env = ort::init_from(dll).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
+    let mut builder = Session::builder(&env).map_err(|e| e.to_string())?;
+    let mut session = builder.commit_from_file(model).map_err(|e| e.to_string())?;
+    let ids = Tensor::from_array(([1usize, TEST.len()], TEST.to_vec())).map_err(|e| e.to_string())?;
+    let speed = Tensor::from_array(([1usize], vec![1.0f32])).map_err(|e| e.to_string())?;
+    let voice = Tensor::from_array(([1usize], vec![VOICE])).map_err(|e| e.to_string())?;
+    let out = session.run(ort::inputs!["input_ids" => ids, "speed" => speed, "voice" => voice]).map_err(|e| e.to_string())?;
+    let (_, wave) = out["waveform"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
+    Ok(wave.to_vec())
+}
+
+/// Cuts the model's own silence, keeping 40 ms before the first sound and 120 ms after the last.
+fn trim(wave: &[f32]) -> &[f32] {
+    let loud = |s: &f32| s.abs() >= 0.01;
+    let (Some(first), Some(last)) = (wave.iter().position(loud), wave.iter().rposition(loud)) else { return wave };
+    let start = first.saturating_sub(RATE * 40 / 1000);
+    let end = (last + 1 + RATE * 120 / 1000).min(wave.len());
+    &wave[start..end]
+}
+
+/// A 16-bit mono WAV file in memory.
+fn wav(wave: &[f32]) -> Vec<u8> {
+    let size = (wave.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + wave.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + size).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&(RATE as u32).to_le_bytes());
+    out.extend_from_slice(&(RATE as u32 * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&size.to_le_bytes());
+    for s in wave {
+        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    out
+}
+
+/// Plays a WAV held in memory and returns when it has ended.
+#[cfg(windows)]
+fn play(wav: &[u8]) -> Result<(), String> {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
+    }
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_MEMORY: u32 = 0x0004;
+    // SAFETY: with SND_MEMORY the pointer is a whole WAV image; without SND_ASYNC the call ends before `wav` is dropped.
+    let ok = unsafe { PlaySoundW(wav.as_ptr(), core::ptr::null(), SND_MEMORY | SND_NODEFAULT) };
+    if ok == 0 {
+        Err("Windows could not play the sound".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn play(_wav: &[u8]) -> Result<(), String> {
+    Err("sound output is built for Windows only".to_owned())
+}

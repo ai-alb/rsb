@@ -31,6 +31,7 @@ pub enum Press {
     Recents,
     Search,
     Display,
+    Voice,
     Theme,
     Settings,
 }
@@ -53,6 +54,7 @@ pub struct State<'a> {
     pub recents_open: bool,
     pub search_open: bool,
     pub display_open: bool,
+    pub voice_busy: bool,
     pub settings_open: bool,
     /// Index of the current theme (`look::THEMES`).
     pub theme: usize,
@@ -124,7 +126,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
             let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + icons::BOX + GAP;
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 2.0 * (icons::BOX + GAP);
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -164,6 +166,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             ui.painter().vline(x, egui::Rangef::new(search.rect.top() + HAIRLINE, search.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
             if search.clicked() {
                 out.press = Some(Press::Search);
+            }
+            if icons::button(ui, &icons.voice, "Voice test", state.voice_busy, None, colors).clicked() {
+                out.press = Some(Press::Voice);
             }
             let display = icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors);
             out.display = Some(display.rect);

@@ -5,7 +5,7 @@ use eframe::egui;
 use std::ops::Range;
 
 use crate::css::{Align, Raise, Style};
-use crate::theme;
+use crate::{look, theme};
 use crate::epub::Block;
 
 /// Line height of headings (html 1.25).
@@ -48,8 +48,13 @@ pub fn job_marked(block: &Block, body: f32, line: f32, color: egui::Color32, lin
         Align::Right => egui::Align::RIGHT,
         _ => egui::Align::LEFT,
     };
-    // Body text is justified unless the book centres it; headings only if the book says so.
-    let justify = halign == egui::Align::LEFT && (!block.heading || block.align == Align::Justify);
+    // Justified (the default): body text unless the book centres it, headings only if the book says so.
+    let justify = halign == egui::Align::LEFT
+        && match look::align() {
+            look::Alignment::Book => block.align == Align::Justify,
+            look::Alignment::Left => false,
+            look::Alignment::Justified => !block.heading || block.align == Align::Justify,
+        };
     let mut job = egui::text::LayoutJob::default();
     let mut indent = if halign == egui::Align::LEFT { block.indent * body } else { 0.0 };
     let mut lead = 0;

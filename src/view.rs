@@ -6,11 +6,11 @@ use std::ops::Range;
 use eframe::egui;
 
 use crate::{epub, inline, note, pictures, theme, Hits, Textures};
-use crate::{BACK_PCT, BODY_SIZE, CHAPTER_END, CHAPTER_HEAD, LINE, NEAR, PARAGRAPH, TEXT_PCT, TEXTURE_KEEP};
+use crate::{look, BODY_SIZE, CHAPTER_END, CHAPTER_HEAD, NEAR, TEXTURE_KEEP};
 
 /// Extra space above a block from the book's margins, over the normal paragraph spacing.
 fn margin(block: &epub::Block, body: f32) -> f32 {
-    ((block.space - PARAGRAPH).max(0.0) * body).round()
+    ((block.space - look::paragraph()).max(0.0) * body).round()
 }
 
 /// Measures the not yet measured blocks just above block `top`, before they scroll in. Returns how much taller
@@ -25,7 +25,7 @@ pub fn premeasure(ctx: &egui::Context, book: &epub::Book, heights: &mut [f32], t
         if block.picture.is_none() && heights[i] == 0.0 {
             let guess = guess_height(book, block, 0.0, body, width);
             let color = egui::Color32::WHITE;
-            let (job, _) = inline::job(block, body, LINE, color, color, width);
+            let (job, _) = inline::job(block, body, look::line(), color, color, width);
             heights[i] = ctx.fonts_mut(|fonts| fonts.layout_job(job)).size().y;
             shift += heights[i] - guess;
         }
@@ -45,16 +45,15 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
     } else {
         let size = (body * block.scale).round();
         let per_line = (width / (size * 0.5)).max(1.0);
-        (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
+        (block.text.len() as f32 / per_line).ceil().max(1.0) * size * look::line()
     }
 }
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
 /// Returns the first block on screen.
 pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
-    let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
-    let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
-    let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
+    let colors = theme::now();
+    let (text_color, line_color, link_color) = (colors.text, colors.line, colors.link);
     let width = ui.available_width();
     let clip = ui.clip_rect();
     // Not while a panel or popup is over the book.
@@ -137,7 +136,7 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
         } else {
             let color = text_color;
             let marked = mark.as_ref().filter(|(b, _)| *b == i).map(|(_, r)| r.clone());
-            let (job, lead) = inline::job_marked(block, body, LINE, color, link_color, width, marked);
+            let (job, lead) = inline::job_marked(block, body, look::line(), color, link_color, width, marked);
             let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
             // The whole column is taken, so that centred and right aligned rows have their place.
             let mut sense = egui::Sense::click_and_drag();

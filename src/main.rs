@@ -4,11 +4,13 @@ mod bar;
 mod contents;
 mod css;
 mod db;
+mod display;
 mod epub;
 mod fonts;
 mod icons;
 mod inline;
 mod left;
+mod look;
 mod marks;
 mod note;
 mod pictures;
@@ -28,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-/// Defaults of the old html (`DEF`): size 28, width 960 (text column 904), text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
+/// Default text size of the old html (`DEF`); the other defaults are in `look.rs`.
 const BODY_SIZE: f32 = 28.0;
 /// Text size at the start (user 2026-12-13: html default 28 looked small). Zoom percent still counts from `BODY_SIZE`.
 const START_SIZE: f32 = 34.0;
@@ -39,12 +41,6 @@ const ZOOM_SHOWN: Duration = Duration::from_millis(1200);
 /// Space above and below the line between chapters (html `.ch` padding).
 const CHAPTER_END: f32 = 240.0;
 const CHAPTER_HEAD: f32 = 260.0;
-/// Text column of the old html: `#book` 960 px minus 2 x 28 px side padding.
-const WIDTH: f32 = 904.0;
-const LINE: f32 = 1.6;
-const PARAGRAPH: f32 = 0.8;
-const TEXT_PCT: f32 = 80.0;
-const BACK_PCT: f32 = 60.0;
 /// Blocks this far (points) beyond the window are measured once, so their real height is known before they scroll in
 /// (a height change above the window would shift the text on screen). Measured blocks off screen cost nothing.
 const NEAR: f32 = 800.0;
@@ -104,6 +100,8 @@ struct App {
     sidebar: sidebar::Sidebar,
     /// Search panel (/).
     search: search::Search,
+    /// Display settings panel.
+    display: display::Display,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
     /// Hand-made settings as last written.
@@ -491,6 +489,8 @@ impl eframe::App for App {
         let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none() && !typing, i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
         if key_esc && self.show_recents {
             self.show_recents = false;
+        } else if key_esc && self.display.open {
+            self.display.open = false;
         } else if key_esc && self.search.open {
             self.search.close();
         } else if key_esc && self.sidebar.escape() {
@@ -504,14 +504,24 @@ impl eframe::App for App {
         let mark = self.search.mark();
         let mut hits = Hits::default();
         let mut picked = None;
-        let colors = theme::colors(TEXT_PCT, BACK_PCT);
+        let colors = theme::now();
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, has_recents: !self.recents.list.is_empty(), flash };
         let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);
+        let changed = self.display.show(ui.ctx(), top_bar.bottom, &mut self.size, &mut self.sidebar.width, &colors);
+        if changed.layout {
+            // The reading place stays (html `change`).
+            self.heights.fill(0.0);
+            self.restore = Some(self.top);
+            self.glide.stop();
+        }
+        if changed.colors {
+            theme::apply(ui.ctx());
+        }
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
@@ -544,13 +554,13 @@ impl eframe::App for App {
                     moved = Some(self.glide.shift(by));
                 }
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
                 // Page zoom: the column grows and shrinks with the text, never wider than the window.
                 let body = self.size.round();
-                let width = (WIDTH * body / BODY_SIZE).min(ui.available_width());
+                let width = (look::column() * body / BODY_SIZE).min(ui.available_width());
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
@@ -569,7 +579,7 @@ impl eframe::App for App {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
+                        ui.spacing_mut().item_spacing.y = body * look::paragraph();
                         let first = view::show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, mark, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
@@ -579,15 +589,15 @@ impl eframe::App for App {
                 });
             });
             self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
-            let colors = theme::colors(TEXT_PCT, BACK_PCT);
-            self.note.update(ui.ctx(), book, hits.call, out.state.clamped_offset().y, self.size.round(), LINE, &colors);
+            let colors = theme::now();
+            self.note.update(ui.ctx(), book, hits.call, out.state.clamped_offset().y, self.size.round(), look::line(), &colors);
             // Zoom percentage, top right, left of the scroll bar.
             if let Some(since) = self.zoom_shown {
                 let left = ZOOM_SHOWN.saturating_sub(since.elapsed());
                 if left.is_zero() {
                     self.zoom_shown = None;
                 } else {
-                    let colors = theme::colors(TEXT_PCT, BACK_PCT);
+                    let colors = theme::now();
                     let text = format!("{}%", (self.size.round() / BODY_SIZE * 100.0).round());
                     let painter = ui.painter();
                     let galley = painter.layout_no_wrap(text, egui::FontId::proportional(20.0), colors.fg);
@@ -638,6 +648,7 @@ impl eframe::App for App {
             }
             Some(bar::Press::Recents) => self.toggle_recents(),
             Some(bar::Press::Search) => self.toggle_search(),
+            Some(bar::Press::Display) => self.display.open = !self.display.open,
             None => {}
         }
         if let Some(action) = found {

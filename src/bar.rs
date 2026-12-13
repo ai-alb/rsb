@@ -20,6 +20,7 @@ pub enum Press {
     Open,
     Recents,
     Search,
+    Display,
 }
 
 /// What the bookmark button shows for a moment after a press.
@@ -39,6 +40,7 @@ pub struct State<'a> {
     pub contents_open: bool,
     pub recents_open: bool,
     pub search_open: bool,
+    pub display_open: bool,
     pub has_recents: bool,
     /// The bookmark button shows the result of the last press.
     pub flash: Option<Flash>,
@@ -78,7 +80,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {
                 out.press = Some(Press::Open);
             }
-            let right = PERCENT_WIDTH + PERCENT_GAP + icons::BOX + GAP + if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            let right = PERCENT_WIDTH + PERCENT_GAP + 2.0 * (icons::BOX + GAP) + if state.has_recents { icons::BOX + GAP } else { 0.0 };
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -97,6 +99,10 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
                 ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, shown, widgets::font(13.0 * theme::ZOOM), ink);
             }
             ui.add_space(PERCENT_GAP);
+            if icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors).clicked() {
+                out.press = Some(Press::Display);
+            }
+            ui.add_space(GAP);
             if icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors).clicked() {
                 out.press = Some(Press::Search);
             }

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, Stroke};
 
-use crate::{BACK_PCT, TEXT_PCT};
+use crate::look;
 
 const BG: [u8; 3] = [0x00, 0x2b, 0x36];
 const FG: [u8; 3] = [0x93, 0xa1, 0xa1];
@@ -74,11 +74,16 @@ pub fn colors(text: f32, back: f32) -> Colors {
     }
 }
 
+/// The colours with the brightness the user has set.
+pub fn now() -> Colors {
+    colors(look::text(), look::back())
+}
+
 /// Makes every egui widget, popup and tooltip follow the theme. The theme is pinned to dark: `set_visuals`
 /// styles only the current one, so a light Windows would otherwise show egui's light defaults.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
-    let c = colors(TEXT_PCT, BACK_PCT);
+    let c = now();
     let mut v = egui::Visuals::dark();
     v.panel_fill = c.bg;
     v.window_fill = c.ui;

@@ -52,12 +52,12 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 /// Returns the first block on screen.
 pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, hits: &mut Hits) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
-    let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
     let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
     let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
     let width = ui.available_width();
     let clip = ui.clip_rect();
-    let pointer = ui.input(|i| i.pointer.hover_pos());
+    // Not while a panel or popup is over the book.
+    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
     let zoom = body / BODY_SIZE;
     let mut first = None;
     let mut used = HashSet::new();
@@ -134,7 +134,7 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
             // Height known and not on screen: nothing to lay out or paint.
             ui.allocate_space(egui::vec2(width, *height)).1
         } else {
-            let color = if block.heading { heading_color } else { text_color };
+            let color = text_color;
             let (job, lead) = inline::job(block, body, LINE, color, link_color, width);
             let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
             // The whole column is taken, so that centred and right aligned rows have their place.

@@ -17,6 +17,7 @@ mod sidebar;
 mod theme;
 mod view;
 mod walk;
+mod widgets;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -151,6 +152,7 @@ impl App {
                     self.top = top;
                     self.jump(ctx, top);
                 }
+                self.refresh_recents();
             }
             Err(e) => self.message = Some((e, Instant::now())),
         }
@@ -201,6 +203,10 @@ impl App {
 
     fn recents_action(&mut self, ctx: &egui::Context, action: recents::Action) {
         let done = match action {
+            recents::Action::Pick => {
+                self.pick(ctx);
+                return;
+            }
             recents::Action::Open(path) => {
                 self.open(ctx, Path::new(&path));
                 return;
@@ -278,12 +284,14 @@ impl App {
     fn side_action(&mut self, ctx: &egui::Context, action: sidebar::Action) {
         let done = match action {
             sidebar::Action::Go(block) => {
+                self.sidebar.open = false;
                 self.go(ctx, block);
                 return;
             }
             sidebar::Action::GoBookmark(i) => {
                 let target = self.book.as_ref().zip(self.bookmarks.get(i)).map(|(book, m)| block_at(book, m.chapter, m.block));
                 if let Some(block) = target {
+                    self.sidebar.open = false;
                     self.go(ctx, block);
                 }
                 return;
@@ -378,7 +386,7 @@ impl eframe::App for App {
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
             self.toggle_recents();
         }
-        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
+        if !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
             self.sidebar.toggle();
         }
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
@@ -415,11 +423,15 @@ impl eframe::App for App {
         let colors = theme::colors(TEXT_PCT, BACK_PCT);
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
-        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_book: self.book.is_some(), flash };
-        let pressed = self.icons.as_ref().and_then(|icons| bar::show(ui, icons, &colors, &state));
-        let mut side = None;
-        if let Some(book) = self.book.as_ref() {
-            side = self.sidebar.show(ui, book, self.top, &self.bookmarks, &colors);
+        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
+        let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
+        let pressed = top_bar.press;
+        // A press outside the recent books popup closes it (html); its own button toggles it.
+        if self.show_recents {
+            let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+            if at.is_some_and(|p| !self.recents.popup_rect.is_some_and(|r| r.contains(p)) && !top_bar.recents.is_some_and(|r| r.contains(p))) {
+                self.show_recents = false;
+            }
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
@@ -431,8 +443,8 @@ impl eframe::App for App {
                     ui.ctx().request_repaint_after(left);
                 }
             }
-            let Some(book) = self.book.as_ref().filter(|_| !self.show_recents) else {
-                picked = self.recents.show(ui);
+            let Some(book) = self.book.as_ref() else {
+                picked = self.icons.as_ref().and_then(|icons| self.recents.start(ui, icons, &colors));
                 return;
             };
             // The wheel is left to `scroll::Glide`.
@@ -446,7 +458,7 @@ impl eframe::App for App {
                     moved = Some(self.glide.shift(by));
                 }
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx())).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -502,6 +514,18 @@ impl eframe::App for App {
                 }
             }
         });
+        // The panels lie over the book.
+        let mut side = None;
+        if let Some(icons) = self.icons.as_ref() {
+            side = self.sidebar.show(ui.ctx(), top_bar.bottom, self.book.as_ref(), self.top, &self.bookmarks, icons, &colors);
+            if self.show_recents {
+                let current = self.path.as_deref().filter(|_| self.book.is_some());
+                picked = picked.or(self.recents.popup(ui.ctx(), icons, &colors, top_bar.bottom, current));
+            }
+        }
+        if !self.show_recents {
+            self.recents.popup_rect = None;
+        }
         if let Some(action) = picked {
             let ctx = ui.ctx().clone();
             self.recents_action(&ctx, action);
@@ -561,16 +585,7 @@ fn main() -> eframe::Result {
             });
             cc.egui_ctx.all_styles_mut(|s| s.spacing.scroll.bar_width = scroll::BAR_WIDTH);
             fonts::load(&cc.egui_ctx, false);
-            let c = theme::colors(TEXT_PCT, BACK_PCT);
-            let mut v = egui::Visuals::dark();
-            v.panel_fill = c.bg;
-            v.window_fill = c.ui;
-            v.extreme_bg_color = c.bg;
-            v.widgets.noninteractive.fg_stroke.color = c.fg;
-            v.hyperlink_color = c.link;
-            v.selection.bg_fill = theme::SELECTION;
-            v.selection.stroke.color = theme::SELECTION_TEXT;
-            cc.egui_ctx.set_visuals(v);
+            theme::apply(&cc.egui_ctx);
             let mut app = App { size: BODY_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };
             match db::Db::open() {
                 Ok(db) => app.db = Some(db),

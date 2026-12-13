@@ -1,65 +1,78 @@
-//! Toolbar icons: white PNGs from the old html, one normal and one hover image each (`assets/icons`).
+//! Toolbar icons from the old html (`assets/icons`). Only their shape is used: the colour is set when drawn.
 
-use eframe::egui;
+use eframe::egui::{self, Color32};
 
-/// Drawn size in points (the PNGs are twice as large).
-const DRAWN: f32 = 22.0;
-/// Button box in points.
-const BOX: f32 = 34.0;
+use crate::theme::{self, Colors};
 
-pub struct Icon {
-    normal: egui::TextureHandle,
-    hover: egui::TextureHandle,
-}
+/// Button box and drawn icon size in points (html 34 px and 18 px, times the interface size).
+pub const BOX: f32 = 34.0 * theme::ZOOM;
+const DRAWN: f32 = 18.0 * theme::ZOOM;
 
 pub struct Icons {
-    pub toc: Icon,
-    pub bookmark: Icon,
-    pub open: Icon,
-    pub recent: Icon,
+    pub toc: egui::TextureHandle,
+    pub bookmark: egui::TextureHandle,
+    pub open: egui::TextureHandle,
+    pub recent: egui::TextureHandle,
     /// Shown on the bookmark button after a press: done / not done.
-    pub ok: Icon,
-    pub err: Icon,
+    pub ok: egui::TextureHandle,
+    pub err: egui::TextureHandle,
+    /// The cross of the close box.
+    pub close: egui::TextureHandle,
 }
 
+/// White with the PNG's transparency, so that a tint gives any colour.
 fn texture(ctx: &egui::Context, name: &str, png: &[u8]) -> egui::TextureHandle {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map(|i| {
-            let i = i.into_rgba8();
+            let mut i = i.into_rgba8();
+            for pixel in i.pixels_mut() {
+                pixel.0 = [255, 255, 255, pixel.0[3]];
+            }
             egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], i.as_raw())
         })
-        .unwrap_or_else(|_| egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT));
+        .unwrap_or_else(|_| egui::ColorImage::filled([1, 1], Color32::TRANSPARENT));
     ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
 }
 
 macro_rules! icon {
     ($ctx:expr, $name:literal) => {
-        Icon {
-            normal: texture($ctx, $name, include_bytes!(concat!("../assets/icons/", $name, ".png"))),
-            hover: texture($ctx, concat!($name, "_hover"), include_bytes!(concat!("../assets/icons/", $name, "_hover.png"))),
-        }
+        texture($ctx, $name, include_bytes!(concat!("../assets/icons/", $name, ".png")))
     };
 }
 
 impl Icons {
     pub fn load(ctx: &egui::Context) -> Icons {
-        let err = texture(ctx, "err", include_bytes!("../assets/icons/err.png"));
         Icons {
             toc: icon!(ctx, "toc"),
             bookmark: icon!(ctx, "bookmark"),
             open: icon!(ctx, "open"),
             recent: icon!(ctx, "recent"),
             ok: icon!(ctx, "ok"),
-            err: Icon { normal: err.clone(), hover: err },
+            err: icon!(ctx, "err"),
+            close: icon!(ctx, "x"),
         }
     }
 }
 
-/// An icon button. `on`: drawn as if hovered (panel open).
-pub fn button(ui: &mut egui::Ui, icon: &Icon, tip: &str, on: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(BOX, BOX), egui::Sense::click());
-    let texture = if response.hovered() || on { &icon.hover } else { &icon.normal };
-    let at = egui::Rect::from_center_size(rect.center(), egui::vec2(DRAWN, DRAWN));
-    ui.painter().image(texture.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+pub fn paint(painter: &egui::Painter, icon: &egui::TextureHandle, center: egui::Pos2, size: f32, ink: Color32) {
+    let at = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    painter.image(icon.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+}
+
+/// A bar button (html slice 8a): no border, a soft square under the pointer, accent while its panel is open.
+/// `ink`: a colour of its own (the bookmark result).
+pub fn button(ui: &mut egui::Ui, icon: &egui::TextureHandle, tip: &str, on: bool, ink: Option<Color32>, colors: &Colors) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(BOX), egui::Sense::click());
+    let (fill, color) = if on {
+        (theme::ACCENT.gamma_multiply(0.2), theme::ACCENT)
+    } else if response.is_pointer_button_down_on() {
+        (colors.fg.gamma_multiply(0.18), colors.icon_hot)
+    } else if response.hovered() {
+        (colors.fg.gamma_multiply(0.14), colors.icon_hot)
+    } else {
+        (Color32::TRANSPARENT, colors.icon)
+    };
+    ui.painter().rect_filled(rect, 8.0 * theme::ZOOM, fill);
+    paint(ui.painter(), icon, rect.center(), DRAWN, ink.unwrap_or(color));
     response.on_hover_text(tip)
 }

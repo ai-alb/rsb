@@ -189,11 +189,6 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
     Some(Block { text, spans, heading: block.heading, chapter_start: false, picture: None, align: block.align, indent: 0.0, scale: block.scale, space: 0.0 })
 }
 
-fn blend(a: egui::Color32, b: egui::Color32, share: f32) -> egui::Color32 {
-    let mix = |x: u8, y: u8| (x as f32 * share + y as f32 * (1.0 - share)).round() as u8;
-    egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
-}
-
 /// The preview: waiting to open, open, or idle.
 #[derive(Default)]
 pub struct Preview {
@@ -348,7 +343,7 @@ impl Preview {
         }
         let frame = egui::Frame::new()
             .fill(colors.bg)
-            .stroke(egui::Stroke::new(BORDER, blend(colors.fg, colors.line, 0.4)))
+            .stroke(egui::Stroke::new(BORDER, crate::theme::blend(colors.fg, colors.line, 0.4)))
             .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(PAD_X, PAD_Y))
             .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) });

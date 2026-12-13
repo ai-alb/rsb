@@ -1,16 +1,19 @@
-//! The top bar: contents, open, recent books, title, percent read (html `#bar`).
+//! The top bar (html `#bar`): contents, bookmark, open | title | percent read, recent books.
 
 use eframe::egui;
 
 use crate::icons::{self, Icons};
-use crate::theme::Colors;
+use crate::theme::{self, Colors};
+use crate::widgets;
 
-/// Bar height in points.
-const HEIGHT: f32 = 44.0;
-/// Room kept for the percent at the right end.
-const PERCENT_WIDTH: f32 = 52.0;
+/// Bar height in points: the button plus 6 px of padding above and below (zoomed), and the line.
+const HEIGHT: f32 = 56.0;
+/// Room for the percent, and the space after it.
+const PERCENT_WIDTH: f32 = 3.5 * 13.0 * theme::ZOOM;
+const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
+const GAP: f32 = 4.0 * theme::ZOOM;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Press {
     Contents,
     Bookmark,
@@ -24,45 +27,63 @@ pub struct State<'a> {
     pub percent: Option<usize>,
     pub contents_open: bool,
     pub recents_open: bool,
-    pub has_book: bool,
+    pub has_recents: bool,
     /// The bookmark button shows the result of the last press: Some(true) added, Some(false) not added.
     pub flash: Option<bool>,
 }
 
-pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Option<Press> {
-    let mut press = None;
-    let frame = egui::Frame::new().fill(colors.ui).inner_margin(egui::Margin::symmetric(8, 4));
-    egui::Panel::top("bar").exact_size(HEIGHT).frame(frame).show(ui, |ui| {
+#[derive(Default)]
+pub struct Out {
+    pub press: Option<Press>,
+    /// Lower edge of the bar: the panels start here.
+    pub bottom: f32,
+    /// Where the recent books button is.
+    pub recents: Option<egui::Rect>,
+}
+
+pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Out {
+    let mut out = Out::default();
+    let frame = egui::Frame::new().fill(colors.ui).inner_margin(egui::Margin::symmetric(14, 7));
+    let panel = egui::Panel::top("bar").exact_size(HEIGHT).frame(frame).show(ui, |ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            if state.has_book && icons::button(ui, &icons.toc, "Contents (T)", state.contents_open).clicked() {
-                press = Some(Press::Contents);
+            ui.spacing_mut().item_spacing.x = GAP;
+            if icons::button(ui, &icons.toc, "Contents (T)", state.contents_open, None, colors).clicked() {
+                out.press = Some(Press::Contents);
             }
-            if state.has_book {
-                let icon = match state.flash {
-                    Some(true) => &icons.ok,
-                    Some(false) => &icons.err,
-                    None => &icons.bookmark,
-                };
-                if icons::button(ui, icon, "Add bookmark (M)", false).clicked() {
-                    press = Some(Press::Bookmark);
-                }
+            let (icon, ink) = match state.flash {
+                Some(true) => (&icons.ok, Some(theme::ACCENT)),
+                Some(false) => (&icons.err, Some(theme::RED)),
+                None => (&icons.bookmark, None),
+            };
+            if icons::button(ui, icon, "Add bookmark (M)", false, ink, colors).clicked() {
+                out.press = Some(Press::Bookmark);
             }
-            if icons::button(ui, &icons.open, "Open a book", false).clicked() {
-                press = Some(Press::Open);
+            if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {
+                out.press = Some(Press::Open);
             }
-            if state.has_book && icons::button(ui, &icons.recent, "Recent books (O)", state.recents_open).clicked() {
-                press = Some(Press::Recents);
+            let right = PERCENT_WIDTH + PERCENT_GAP + if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            let room = (ui.available_width() - right - GAP).max(0.0);
+            let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
+            let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
+            let title = widgets::text(ui, state.title, font, room - 16.0, 1);
+            if room > 16.0 {
+                ui.painter().galley(space.center() - title.size() / 2.0, title, colors.fg.gamma_multiply(0.95));
             }
-            ui.add_space(8.0);
-            let room = (ui.available_width() - PERCENT_WIDTH).max(0.0);
-            let title = egui::RichText::new(state.title).color(colors.fg).size(16.0);
-            ui.allocate_ui_with_layout(egui::vec2(room, HEIGHT - 8.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(title).truncate());
-            });
+            let (percent, _) = ui.allocate_exact_size(egui::vec2(PERCENT_WIDTH, icons::BOX), egui::Sense::hover());
             if let Some(p) = state.percent {
-                ui.label(egui::RichText::new(format!("{p}%")).color(colors.fg).size(16.0));
+                let ink = colors.fg.gamma_multiply(0.75);
+                ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, format!("{p}%"), widgets::font(13.0 * theme::ZOOM), ink);
+            }
+            ui.add_space(PERCENT_GAP);
+            if state.has_recents {
+                let response = icons::button(ui, &icons.recent, "Recent books (O)", state.recents_open, None, colors);
+                out.recents = Some(response.rect);
+                if response.clicked() {
+                    out.press = Some(Press::Recents);
+                }
             }
         });
     });
-    press
+    out.bottom = panel.response.rect.bottom();
+    out
 }

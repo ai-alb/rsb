@@ -12,6 +12,8 @@ pub struct Recent {
     pub path: String,
     pub title: String,
     pub percent: i64,
+    /// Day it was last opened, as shown.
+    pub opened: String,
     /// PNG.
     pub thumb: Option<Vec<u8>>,
 }
@@ -24,10 +26,38 @@ pub struct Bookmark {
     pub title: String,
     pub snippet: String,
     pub percent: i64,
+    /// Day it was made, as shown.
+    pub created: String,
 }
 
 /// Bookmarks kept per book.
 const BOOKMARKS_MAX: i64 = 500;
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// SQL for the local day of a column of milliseconds, and whether it is in the current year.
+macro_rules! day {
+    ($column:literal) => {
+        concat!(
+            "strftime('%Y-%m-%d', ", $column, " / 1000, 'unixepoch', 'localtime'), ",
+            "strftime('%Y', ", $column, " / 1000, 'unixepoch', 'localtime') = strftime('%Y', 'now', 'localtime')"
+        )
+    };
+}
+
+/// "13 Dec", with the year when it is not the current one (html `fmtDate`). `day`: YYYY-MM-DD.
+fn short_day(day: Option<String>, this_year: Option<bool>) -> String {
+    let day = day.unwrap_or_default();
+    let mut parts = day.split('-');
+    let (Some(year), Some(month), Some(date)) = (parts.next(), parts.next(), parts.next()) else { return String::new() };
+    let Some(name) = month.parse::<usize>().ok().and_then(|m| MONTHS.get(m.wrapping_sub(1))) else { return String::new() };
+    let date = date.trim_start_matches('0');
+    if this_year == Some(true) {
+        format!("{date} {name}")
+    } else {
+        format!("{date} {name} {year}")
+    }
+}
 
 pub struct Db(Connection);
 
@@ -78,8 +108,8 @@ impl Db {
 
     /// Newest first.
     pub fn list(&self) -> rusqlite::Result<Vec<Recent>> {
-        let mut q = self.0.prepare("SELECT path, title, percent, thumb FROM books ORDER BY opened DESC LIMIT ?1")?;
-        let rows = q.query_map([LISTED], |r| Ok(Recent { path: r.get(0)?, title: r.get(1)?, percent: r.get(2)?, thumb: r.get(3)? }))?;
+        let mut q = self.0.prepare(concat!("SELECT path, title, percent, thumb, ", day!("opened"), " FROM books ORDER BY opened DESC LIMIT ?1"))?;
+        let rows = q.query_map([LISTED], |r| Ok(Recent { path: r.get(0)?, title: r.get(1)?, percent: r.get(2)?, thumb: r.get(3)?, opened: short_day(r.get(4)?, r.get(5)?) }))?;
         rows.collect()
     }
 
@@ -95,8 +125,10 @@ impl Db {
 
     /// Bookmarks of a book in book order.
     pub fn bookmarks(&self, path: &str) -> rusqlite::Result<Vec<Bookmark>> {
-        let mut q = self.0.prepare("SELECT id, chapter, block, title, snippet, percent FROM bookmarks WHERE path = ?1 ORDER BY chapter, block, id")?;
-        let rows = q.query_map([path], |r| Ok(Bookmark { id: r.get(0)?, chapter: r.get(1)?, block: r.get(2)?, title: r.get(3)?, snippet: r.get(4)?, percent: r.get(5)? }))?;
+        let mut q = self.0.prepare(concat!("SELECT id, chapter, block, title, snippet, percent, ", day!("created"), " FROM bookmarks WHERE path = ?1 ORDER BY chapter, block, id"))?;
+        let rows = q.query_map([path], |r| {
+            Ok(Bookmark { id: r.get(0)?, chapter: r.get(1)?, block: r.get(2)?, title: r.get(3)?, snippet: r.get(4)?, percent: r.get(5)?, created: short_day(r.get(6)?, r.get(7)?) })
+        })?;
         rows.collect()
     }
 

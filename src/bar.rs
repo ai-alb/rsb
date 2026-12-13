@@ -8,6 +8,9 @@ use crate::look;
 use crate::theme::{self, Colors};
 use crate::widgets;
 
+/// `--sol-violet`: the border of the voice box (html `#bar #tvw`).
+const VIOLET: egui::Color32 = egui::Color32::from_rgb(0x6c, 0x71, 0xc4);
+
 /// Bar height in points: the button plus 6 px of padding above and below (zoomed), and the line.
 pub const HEIGHT: f32 = 56.0;
 /// Room for the time left and the percent ("99 min · 100%"), and the space after it.
@@ -31,7 +34,11 @@ pub enum Press {
     Recents,
     Search,
     Display,
+    /// The waveform button: opens the read aloud dialog (and the voice box does too).
     Voice,
+    /// Read aloud / Pause / Resume.
+    Play,
+    Stop,
     Theme,
     Settings,
 }
@@ -54,7 +61,14 @@ pub struct State<'a> {
     pub recents_open: bool,
     pub search_open: bool,
     pub display_open: bool,
-    pub voice_busy: bool,
+    /// The voice is reading (or paused), and whether it is paused.
+    pub reading: bool,
+    pub paused: bool,
+    /// The read aloud dialog is open.
+    pub read_open: bool,
+    /// The voice in use: full name (tooltip), short name (voice box).
+    pub voice_name: &'a str,
+    pub voice_short: &'a str,
     pub settings_open: bool,
     /// Index of the current theme (`look::THEMES`).
     pub theme: usize,
@@ -70,6 +84,10 @@ pub struct Out {
     pub theme_hover: bool,
     /// Themes to step this frame (the wheel over the theme button): down = forward, up = back.
     pub theme_wheel: i32,
+    /// The pointer is on the voice box: the wheel is its, not the book's.
+    pub voice_hover: bool,
+    /// Voices to step this frame (the wheel over the voice box): down = next.
+    pub voice_wheel: i32,
     /// Lower edge of the bar: the panels start here.
     pub bottom: f32,
     /// Lower edge of the part of the bar still in view: the contents panel starts here (html `#tt` padding follows the bar).
@@ -124,9 +142,18 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             if icons::button(ui, &icons.library, "Library", false, None, colors).clicked() {
                 out.press = Some(Press::Library);
             }
+            // After Open, before the title (html `#tvw`, order in the markup 333).
+            let voice = voice_box(ui, state, colors);
+            if voice.clicked() {
+                out.press = Some(Press::Voice);
+            }
+            if voice.hovered() {
+                out.voice_hover = true;
+                out.voice_wheel = wheel_steps(ui, "voice wheel");
+            }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
             let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 2.0 * (icons::BOX + GAP);
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 2.0 * (icons::BOX + GAP) + 2.0 * (icons::BOX + GAP) + SEARCH_MARGIN + GAP;
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -157,7 +184,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             if theme_button.hovered() {
                 out.theme_hover = true;
-                out.theme_wheel = wheel_steps(ui);
+                out.theme_wheel = wheel_steps(ui, "theme wheel");
             }
             ui.add_space(SEARCH_MARGIN);
             let search = icons::button(ui, &icons.find, &tip("Search in book", Action::Search), state.search_open, None, colors);
@@ -167,7 +194,28 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             if search.clicked() {
                 out.press = Some(Press::Search);
             }
-            if icons::button(ui, &icons.voice, "Read aloud", state.voice_busy, None, colors).clicked() {
+            // Read aloud (html `#bp #bst #bv`): a hairline and 8 px before Play as before Search (CSS 269-270). The Play icon
+            // shows what a press does; Stop is dim until the voice reads (CSS 165).
+            ui.add_space(SEARCH_MARGIN);
+            let (shape, tip_play) = match (state.reading, state.paused) {
+                (true, false) => (&icons.pause, format!("Pause ({}), {} {} skip", keys::text(keys::get(Action::ReadAloud)), keys::text(keys::get(Action::PrevSentence)), keys::text(keys::get(Action::NextSentence)))),
+                (true, true) => (&icons.play, tip("Resume", Action::ReadAloud)),
+                (false, _) => (&icons.play, tip("Read aloud", Action::ReadAloud)),
+            };
+            let play = icons::button(ui, shape, &tip_play, state.reading && !state.paused, None, colors);
+            let x = play.rect.left() - HAIRLINE;
+            ui.painter().vline(x, egui::Rangef::new(play.rect.top() + HAIRLINE, play.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
+            if play.clicked() {
+                out.press = Some(Press::Play);
+            }
+            if state.reading {
+                if icons::button(ui, &icons.stop, &tip("Stop", Action::StopReading), false, None, colors).clicked() {
+                    out.press = Some(Press::Stop);
+                }
+            } else {
+                icons::button_off(ui, &icons.stop, colors);
+            }
+            if icons::button(ui, &icons.voice, "Read aloud settings", state.read_open, None, colors).clicked() {
                 out.press = Some(Press::Voice);
             }
             let display = icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors);
@@ -196,8 +244,29 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
     out
 }
 
+/// The voice box (html `#tvw`, CSS 18-20 and 213-216): the short voice name and a chevron in a violet outline. Padding 4 px
+/// above and below, 8 left and 22 right; at most 170 px wide.
+fn voice_box(ui: &mut egui::Ui, state: &State, colors: &Colors) -> egui::Response {
+    let font = widgets::font(14.0 * theme::ZOOM);
+    let (pad, right, most) = (egui::vec2(8.0, 4.0) * theme::ZOOM, 22.0 * theme::ZOOM, 170.0 * theme::ZOOM);
+    let label = widgets::text(ui, state.voice_short, font, most - pad.x - right - 2.0, 1);
+    let size = egui::vec2((label.size().x + pad.x + right + 2.0).min(most), label.size().y + 2.0 * pad.y + 2.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let edge = theme::blend(VIOLET, colors.border, 0.5);
+    ui.painter().rect(rect, 6.0 * theme::ZOOM, colors.bg, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    let at = egui::pos2(rect.left() + 1.0 + pad.x, rect.center().y - label.size().y / 2.0);
+    ui.painter().galley(at, label, colors.fg);
+    // The chevron: a 6 px square, right and bottom edges 1.5 px, turned 45 degrees, its centre 2 px above the box centre.
+    let (c, arm) = (egui::pos2(rect.right() - 8.0 * theme::ZOOM - 3.0 * theme::ZOOM, rect.center().y - 2.0 * theme::ZOOM), 4.24 * theme::ZOOM);
+    let stroke = egui::Stroke::new(1.5 * theme::ZOOM, colors.fg.gamma_multiply(0.7));
+    let tip = c + egui::vec2(0.0, arm);
+    ui.painter().line_segment([c + egui::vec2(-arm, 0.0), tip], stroke);
+    ui.painter().line_segment([tip, c + egui::vec2(arm, 0.0)], stroke);
+    response.on_hover_text(format!("Voice: {}. Scroll the wheel over it to change the voice. Click for the read aloud settings.", state.voice_name))
+}
+
 /// Whole wheel notches this frame, down = +1, up = -1. A touchpad's small steps add up until they make a notch.
-fn wheel_steps(ui: &egui::Ui) -> i32 {
+fn wheel_steps(ui: &egui::Ui, name: &str) -> i32 {
     let notches = ui.input(|i| {
         i.events
             .iter()
@@ -213,7 +282,7 @@ fn wheel_steps(ui: &egui::Ui) -> i32 {
     if notches == 0.0 {
         return 0;
     }
-    let id = ui.scope_id().with("theme wheel");
+    let id = ui.scope_id().with(name);
     let whole = ui.data_mut(|d| {
         let kept = d.get_temp_mut_or_default::<f32>(id);
         *kept += notches;

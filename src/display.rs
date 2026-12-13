@@ -10,16 +10,16 @@ use crate::{fonts, look, widgets, START_SIZE};
 /// Panel width (html 330), zoomed, and its padding (html 14), border (html `border-width` 2) and zoomed text size (html 14).
 const WIDTH: f32 = 330.0 * theme::ZOOM;
 const PAD: f32 = 14.0 * theme::ZOOM;
-const BORDER: f32 = 2.0;
-const TEXT: f32 = 14.0 * theme::ZOOM;
+pub(crate) const BORDER: f32 = 2.0;
+pub(crate) const TEXT: f32 = 14.0 * theme::ZOOM;
 /// Gap under the bar (html `--bh`: bar height + 9 px) and to the window bottom (html `max-height`: 10 px).
 const TOP: f32 = 9.0 * theme::ZOOM;
 const BOTTOM: f32 = 10.0;
 /// Padding above and below every row (html 7h: `padding: 10px 0`) and between a name and its control (html grid gap 6).
-const ROW: f32 = 10.0 * theme::ZOOM;
-const NAME_GAP: f32 = 6.0 * theme::ZOOM;
+pub(crate) const ROW: f32 = 10.0 * theme::ZOOM;
+pub(crate) const NAME_GAP: f32 = 6.0 * theme::ZOOM;
 /// Corner radius of boxes and buttons (html 6).
-const RADIUS: f32 = 6.0 * theme::ZOOM;
+pub(crate) const RADIUS: f32 = 6.0 * theme::ZOOM;
 /// Text size range of the slider (html 12 - 40). The page zoom can go beyond it.
 const FONT: RangeInclusive<f32> = 12.0..=40.0;
 
@@ -172,7 +172,7 @@ impl Display {
 
 /// The font and alignment lists as the html picker draws them (CSS 295-300): rounded panel, 4 px padding, rows 7 x 10 px with a 6 px
 /// radius, a light tint under the pointer, the accent tint (24 %) on the chosen row. The popup has its own style, so it is set here.
-fn list_style(colors: &Colors) -> impl Fn(&mut egui::Style) + Send + Sync + 'static {
+pub(crate) fn list_style(colors: &Colors) -> impl Fn(&mut egui::Style) + Send + Sync + 'static {
     let (fill, border, fg) = (colors.ui, colors.border, colors.fg);
     move |style: &mut egui::Style| {
         style.override_font_id = Some(widgets::font(TEXT));
@@ -210,7 +210,7 @@ const BOX: f32 = 72.0 * theme::ZOOM;
 const GAP: f32 = 8.0 * theme::ZOOM;
 
 /// A bold name over a slider with its number box and unit (html `#set label`).
-fn row(ui: &mut egui::Ui, colors: &Colors, name: &str, value: &mut f32, range: RangeInclusive<f32>, step: f64, suffix: &str) {
+pub(crate) fn row(ui: &mut egui::Ui, colors: &Colors, name: &str, value: &mut f32, range: RangeInclusive<f32>, step: f64, suffix: &str) {
     ui.label(egui::RichText::new(name).font(widgets::bold(TEXT)));
     ui.add_space(NAME_GAP);
     // The unit sits beside the box and takes its width from the slider (html grid column `auto`).
@@ -256,7 +256,7 @@ fn alt_wheel(ui: &egui::Ui, rect: egui::Rect) -> i32 {
 }
 
 /// A list takes one step per 120 ms at most (html `now - wt > 120`): -1, 0 or 1.
-fn alt_wheel_list(ui: &egui::Ui, rect: egui::Rect) -> i32 {
+pub(crate) fn alt_wheel_list(ui: &egui::Ui, rect: egui::Rect) -> i32 {
     let notches = alt_wheel(ui, rect);
     if notches == 0 {
         return 0;
@@ -350,7 +350,7 @@ fn number_box(ui: &mut egui::Ui, name: &str, value: &mut f32, range: &RangeInclu
 }
 
 /// The end of a row (html 7h): padding below it and a 1 px `--sep` line. `pad_below`: padding above the next row too.
-fn split(ui: &mut egui::Ui, colors: &Colors, pad_below: bool) {
+pub(crate) fn split(ui: &mut egui::Ui, colors: &Colors, pad_below: bool) {
     ui.add_space(ROW);
     let left = ui.cursor().left();
     ui.painter().hline(egui::Rangef::new(left, left + ui.available_width()), ui.cursor().top() + 0.5, Stroke::new(1.0, colors.sep));

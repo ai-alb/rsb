@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{bar, define, fonts, keys, left, library, look, prefs, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
+use crate::{bar, define, fonts, keys, left, library, look, prefs, readbox, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
@@ -37,6 +37,7 @@ impl eframe::App for App {
         let key = |action: keys::Action| !typing && ui.input(|i| keys::pressed(i, action));
         let (k_contents, k_bookmark, k_search, k_next, k_prev) = (key(keys::Action::Contents), key(keys::Action::Bookmark), key(keys::Action::Search), key(keys::Action::NextHit), key(keys::Action::PrevHit));
         let k_define = key(keys::Action::Define);
+        let (k_read, k_stop, k_sentence_back, k_sentence_next) = (key(keys::Action::ReadAloud), key(keys::Action::StopReading), key(keys::Action::PrevSentence), key(keys::Action::NextSentence));
         let (k_back, k_recents, k_full, k_quit, k_settings) = (key(keys::Action::Back), key(keys::Action::Recents), key(keys::Action::Fullscreen), key(keys::Action::Quit), key(keys::Action::Settings));
         // Recent books over the open book, the contents panel.
         if !self.on_shelf() && k_recents {
@@ -53,6 +54,17 @@ impl eframe::App for App {
         }
         if k_settings {
             self.prefs.toggle();
+        }
+        // Read aloud (html key handler 2858-2859): R reads or pauses, Shift+R stops, [ and ] skip while it reads.
+        if !self.on_shelf() && k_read {
+            let ctx = ui.ctx().clone();
+            self.toggle_reading(&ctx);
+        }
+        if k_stop {
+            self.voice.stop();
+        }
+        if self.voice.busy() && (k_sentence_back || k_sentence_next) {
+            self.voice.skip(if k_sentence_back { -1 } else { 1 });
         }
         // Define: the selected text on Google (html `D`). egui gives the text one frame after the key.
         if !self.on_shelf() && k_define {
@@ -138,7 +150,7 @@ impl eframe::App for App {
         // Not known while only part of the book is in.
         let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, voice_busy: self.voice.busy(), settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, voice_name: self.voice.choice().name, voice_short: self.voice.choice().short, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -171,6 +183,14 @@ impl eframe::App for App {
         }
         if changed.colors {
             theme::apply(ui.ctx());
+        }
+        // The read aloud dialog: next to the display settings when both are open. Only its cross closes it.
+        if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
+            match self.readbox.show(ui.ctx(), top_bar.bottom, self.display.open, icons, &colors, &mut self.voice) {
+                Some(readbox::Request::Folder) => self.choose_voice_folder(),
+                Some(readbox::Request::DefaultFolder) => self.set_voice_folder(None),
+                None => {}
+            }
         }
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {
@@ -235,7 +255,7 @@ impl eframe::App for App {
             if room != 0.0 {
                 moved = Some(self.glide.shift(room));
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || top_bar.voice_hover || self.readbox.hovered(ui.ctx()) || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.
@@ -333,11 +353,9 @@ impl eframe::App for App {
             (true, Some(gear)) => egui::pos2(gear.right(), gear.bottom() + 6.0),
             _ => egui::pos2(top_bar.settings.map_or(screen.right() - 14.0, |r| r.right()), top_bar.bottom + 6.0),
         };
-        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), corner, icons, &colors, &self.voice)) {
+        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), corner, icons, &colors)) {
             Some(prefs::Request::Keys) => self.save_keys(),
             Some(prefs::Request::Library(action)) => picked = Some(action),
-            Some(prefs::Request::VoiceFolder) => self.choose_voice_folder(),
-            Some(prefs::Request::DefaultVoiceFolder) => self.set_voice_folder(None),
             None => {}
         }
         if let Some(action) = picked {
@@ -374,6 +392,10 @@ impl eframe::App for App {
             look::set_theme((look::theme() as i32 + top_bar.theme_wheel).rem_euclid(n) as usize);
             theme::apply(ui.ctx());
         }
+        // The wheel over the voice box: down = the next voice.
+        if top_bar.voice_wheel != 0 {
+            self.voice.step(top_bar.voice_wheel);
+        }
         // Another book: the reading ends.
         if self.voice.busy() && self.voice.book != self.path {
             self.voice.stop();
@@ -382,7 +404,7 @@ impl eframe::App for App {
             self.reading = None;
             self.read_at = None;
         }
-        if let Some(reading) = self.voice.controls(ui.ctx()) {
+        if let Some(reading) = self.voice.announce() {
             if !self.on_shelf() {
                 // First sentence, or one after Previous / Next: always. Else only while the last one is still on screen.
                 let follow = reading.first || self.read_seen;
@@ -434,19 +456,13 @@ impl eframe::App for App {
                 self.search.close();
                 self.display.open = !self.display.open;
             }
-            Some(bar::Press::Voice) => {
-                if self.voice.busy() {
-                    self.voice.toggle_pause();
-                } else if let Some(book) = &self.book {
-                    if book.partial {
-                        self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
-                    } else {
-                        let blocks = book.blocks.iter().enumerate().skip(self.top).map(|(i, b)| (i, b.text.clone())).collect();
-                        self.voice.book = self.path.clone();
-                        self.voice.start(ui.ctx(), blocks);
-                    }
-                }
+            // Only its cross closes the dialog (html `#bv`: `hidden = false`).
+            Some(bar::Press::Voice) => self.readbox.open = true,
+            Some(bar::Press::Play) => {
+                let ctx = ui.ctx().clone();
+                self.toggle_reading(&ctx);
             }
+            Some(bar::Press::Stop) => self.voice.stop(),
             Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}
         }

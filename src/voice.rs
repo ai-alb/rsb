@@ -1,9 +1,11 @@
-//! Read aloud, so far: the text from the top of the screen through Paradee, all files from the voice folder.
+//! Read aloud: the text from the top of the screen through Paradee, all files from the voice folder. The bar buttons and the
+//! dialog that steer it are `bar.rs` and `readbox.rs`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -20,8 +22,38 @@ use crate::scroll::Glide;
 const READ_LINE: f32 = 0.25;
 /// Samples per second of the model's audio.
 const RATE: usize = 24_000;
-/// Position of `bf_isabella` in the voice list of the model's `config.json`.
-const VOICE: i64 = 1;
+/// A voice of the model: its position in the voice list of `config.json`, its name in the dialog, and the short form the bar
+/// shows (html `shortVoice`: name cut to 3 letters + `..`, then gender and region).
+pub struct Choice {
+    pub id: i64,
+    pub name: &'static str,
+    pub short: &'static str,
+}
+
+/// `bf_isabella` only for now (user 2026-12-13); `af_heart` comes with its dictionaries.
+pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, female)", short: "Isa.. (F, UK)" }];
+/// What the dialog lets the user set (html `#rsp`, `#rvl`).
+pub const SPEED: RangeInclusive<f32> = 0.5..=2.0;
+pub const VOLUME: RangeInclusive<f32> = 0.0..=100.0;
+/// Speed (the model's `speed` input) is read when a sentence is made, volume when its sound starts.
+static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static VOLUME_NOW: AtomicU32 = AtomicU32::new(100.0f32.to_bits());
+
+pub fn speed() -> f32 {
+    f32::from_bits(SPEED_NOW.load(Ordering::Relaxed))
+}
+
+pub fn volume() -> f32 {
+    f32::from_bits(VOLUME_NOW.load(Ordering::Relaxed))
+}
+
+pub fn set_speed(value: f32) {
+    SPEED_NOW.store(value.clamp(*SPEED.start(), *SPEED.end()).to_bits(), Ordering::Relaxed);
+}
+
+pub fn set_volume(value: f32) {
+    VOLUME_NOW.store(value.clamp(*VOLUME.start(), *VOLUME.end()).to_bits(), Ordering::Relaxed);
+}
 /// The files the voice needs in its folder.
 pub const FILES: [&str; 5] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json"];
 /// ONNX Runtime allows one environment per process: it is made once and kept.
@@ -58,6 +90,8 @@ pub struct Reading {
 pub struct Voice {
     /// The folder the user chose; None: `tts` in the data folder.
     pub chosen: Option<PathBuf>,
+    /// The voice in use: its place in `VOICES`. A reading goes on with the voice it began with.
+    pub pick: usize,
     job: Option<Receiver<Result<(), String>>>,
     control: Arc<Control>,
     /// The book being read.
@@ -75,6 +109,24 @@ impl Voice {
         self.job.is_some()
     }
 
+    pub fn choice(&self) -> &'static Choice {
+        &VOICES[self.pick.min(VOICES.len() - 1)]
+    }
+
+    /// Wheel over the voice box: down = the next voice (html `#tvb` wheel).
+    pub fn step(&mut self, by: i32) {
+        self.pick = (self.pick as i32 + by).clamp(0, VOICES.len() as i32 - 1) as usize;
+    }
+
+    pub fn paused(&self) -> bool {
+        self.control.paused.load(Ordering::Relaxed)
+    }
+
+    /// The previous (-1) or the next (1) sentence.
+    pub fn skip(&self, by: isize) {
+        self.control.skip.store(by, Ordering::Relaxed);
+    }
+
     pub fn toggle_pause(&self) {
         self.control.paused.fetch_xor(true, Ordering::Relaxed);
     }
@@ -90,39 +142,17 @@ impl Voice {
         self.seen = 0;
         self.control = Arc::new(Control::default());
         let (send, receive) = mpsc::channel();
-        let (ctx, folder, control) = (ctx.clone(), self.folder(), self.control.clone());
+        let (ctx, folder, control, voice) = (ctx.clone(), self.folder(), self.control.clone(), self.choice().id);
         std::thread::spawn(move || {
-            let _ = send.send(read_aloud(&folder, &blocks, &control, &ctx));
+            let _ = send.send(read_aloud(&folder, voice, &blocks, &control, &ctx));
             ctx.request_repaint();
         });
         self.job = Some(receive);
     }
 
-    /// The control strip, while reading. Returns the sentence when the voice has reached a new one.
-    pub fn controls(&mut self, ctx: &egui::Context) -> Option<Reading> {
+    /// The sentence the voice has begun, once, when it is a new one.
+    pub fn announce(&mut self) -> Option<Reading> {
         if !self.busy() {
-            return None;
-        }
-        let paused = self.control.paused.load(Ordering::Relaxed);
-        let mut stop = false;
-        egui::Area::new(egui::Id::unique("voice controls")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0]).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Previous").clicked() {
-                        self.control.skip.store(-1, Ordering::Relaxed);
-                    }
-                    if ui.button(if paused { "Play" } else { "Pause" }).clicked() {
-                        self.toggle_pause();
-                    }
-                    if ui.button("Next").clicked() {
-                        self.control.skip.store(1, Ordering::Relaxed);
-                    }
-                    stop = ui.button("Stop").clicked();
-                });
-            });
-        });
-        if stop {
-            self.stop();
             return None;
         }
         let count = self.control.count.load(Ordering::Acquire);
@@ -201,7 +231,7 @@ fn sentences(text: &str) -> Vec<&str> {
     out
 }
 
-fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx: &egui::Context) -> Result<(), String> {
+fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &Control, ctx: &egui::Context) -> Result<(), String> {
     let files = FILES.map(|name| folder.join(name));
     for file in &files {
         if !file.is_file() {
@@ -235,10 +265,11 @@ fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx:
         }
         let ids = g2p::ids(text, &words, &vocab);
         if ids.len() > 2 {
-            let wave = synthesize(&mut session, ids)?;
-            let sound = wav(trim(&wave));
-            // Two bytes per sample after the 44 byte header.
-            let length = Duration::from_millis(((sound.len() - 44) / 2 * 1000 / RATE) as u64 + 250);
+            let wave = synthesize(&mut session, ids, voice, speed())?;
+            let samples = trim(&wave);
+            let length = Duration::from_millis((samples.len() * 1000 / RATE) as u64 + 250);
+            // Made when the sound starts, so that it has the volume the user has set then. Kept until `silence`.
+            let mut sound: Vec<u8>;
             // The view follows when the sound starts, not while it is made.
             control.block.store(block, Ordering::Relaxed);
             control.from.store(offset, Ordering::Relaxed);
@@ -259,6 +290,7 @@ fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx:
                         break;
                     }
                 } else {
+                    sound = wav(samples, volume() / 100.0);
                     play(&sound)?;
                     began = Some(Instant::now());
                 }
@@ -288,10 +320,10 @@ fn environment(dll: &Path) -> Result<&'static Environment, String> {
     Ok(ENV.get_or_init(|| env))
 }
 
-fn synthesize(session: &mut Session, input: Vec<i64>) -> Result<Vec<f32>, String> {
+fn synthesize(session: &mut Session, input: Vec<i64>, voice: i64, speed: f32) -> Result<Vec<f32>, String> {
     let ids = Tensor::from_array(([1usize, input.len()], input)).map_err(|e| e.to_string())?;
-    let speed = Tensor::from_array(([1usize], vec![1.0f32])).map_err(|e| e.to_string())?;
-    let voice = Tensor::from_array(([1usize], vec![VOICE])).map_err(|e| e.to_string())?;
+    let speed = Tensor::from_array(([1usize], vec![speed])).map_err(|e| e.to_string())?;
+    let voice = Tensor::from_array(([1usize], vec![voice])).map_err(|e| e.to_string())?;
     let out = session.run(ort::inputs!["input_ids" => ids, "speed" => speed, "voice" => voice]).map_err(|e| e.to_string())?;
     let (_, wave) = out["waveform"].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
     Ok(wave.to_vec())
@@ -306,8 +338,8 @@ fn trim(wave: &[f32]) -> &[f32] {
     &wave[start..end]
 }
 
-/// A 16-bit mono WAV file in memory.
-fn wav(wave: &[f32]) -> Vec<u8> {
+/// A 16-bit mono WAV file in memory. `gain`: 1.0 = as the model made it.
+fn wav(wave: &[f32], gain: f32) -> Vec<u8> {
     let size = (wave.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + wave.len() * 2);
     out.extend_from_slice(b"RIFF");
@@ -323,7 +355,7 @@ fn wav(wave: &[f32]) -> Vec<u8> {
     out.extend_from_slice(b"data");
     out.extend_from_slice(&size.to_le_bytes());
     for s in wave {
-        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        out.extend_from_slice(&(((s * gain).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
     }
     out
 }

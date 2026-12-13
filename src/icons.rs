@@ -16,6 +16,10 @@ pub struct Icons {
     pub find: egui::TextureHandle,
     pub display: egui::TextureHandle,
     pub voice: egui::TextureHandle,
+    /// Read aloud buttons (html `TTS_IC`): the icon shows what a press does.
+    pub play: egui::TextureHandle,
+    pub pause: egui::TextureHandle,
+    pub stop: egui::TextureHandle,
     /// The settings window button (design.md: gear C).
     pub gear: egui::TextureHandle,
     /// The theme button shows the current theme: dark, normal, bright.
@@ -60,6 +64,9 @@ impl Icons {
             find: icon!(ctx, "find"),
             display: icon!(ctx, "display"),
             voice: icon!(ctx, "voice"),
+            play: icon!(ctx, "play"),
+            pause: icon!(ctx, "pause"),
+            stop: icon!(ctx, "stop"),
             gear: icon!(ctx, "gear"),
             theme_dark: icon!(ctx, "theme_dark"),
             theme_normal: icon!(ctx, "theme_normal"),
@@ -75,6 +82,12 @@ impl Icons {
 pub fn paint(painter: &egui::Painter, icon: &egui::TextureHandle, center: egui::Pos2, size: f32, ink: Color32) {
     let at = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
     painter.image(icon.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+}
+
+/// A bar button that cannot be pressed now (html `#bar button:disabled`, `#bst`: 35 % ink, no hover, no tooltip, no click).
+pub fn button_off(ui: &mut egui::Ui, icon: &egui::TextureHandle, colors: &Colors) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(BOX), egui::Sense::hover());
+    paint(ui.painter(), icon, rect.center(), DRAWN, colors.icon.gamma_multiply(0.35));
 }
 
 /// A bar button (html slice 8a): no border, a soft square under the pointer, accent while its panel is open.

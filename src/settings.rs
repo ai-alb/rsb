@@ -10,9 +10,11 @@ const PANEL_WIDTH: &str = "panel_width";
 const SHELF_GRID: &str = "shelf_grid";
 const SHELF_SCALE: &str = "shelf_scale";
 const VOICE_FOLDER: &str = "tts_dir";
+const VOICE_SPEED: &str = "tts_speed";
+const VOICE_VOLUME: &str = "tts_volume";
 
-/// Text size, contents width, display settings, library view (grid, cover size).
-type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32));
+/// Text size, contents width, display settings, library view (grid, cover size), read aloud (speed, volume).
+type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32), (f32, f32));
 
 /// The settings as last written, and when.
 #[derive(Default)]
@@ -54,6 +56,12 @@ impl App {
             // Empty: the default folder.
             self.voice.chosen = Some(v).filter(|v| !v.is_empty()).map(PathBuf::from);
         }
+        if let Ok(Some(v)) = number(VOICE_SPEED) {
+            voice::set_speed(v);
+        }
+        if let Ok(Some(v)) = number(VOICE_VOLUME) {
+            voice::set_volume(v);
+        }
         keys::load(|key| db.setting(key).ok().flatten());
         self.stored.values = self.snapshot();
     }
@@ -88,7 +96,7 @@ impl App {
     }
 
     fn snapshot(&self) -> Values {
-        (self.size, self.sidebar.width, look::snapshot(), (self.recents.grid, self.recents.scale))
+        (self.size, self.sidebar.width, look::snapshot(), (self.recents.grid, self.recents.scale), (voice::speed(), voice::volume()))
     }
 
     /// Writes the settings if one changed.
@@ -102,6 +110,8 @@ impl App {
         done = done.and_then(|()| db.set_setting(PANEL_WIDTH, &now.1.unwrap_or(0.0).to_string()));
         done = done.and_then(|()| db.set_setting(SHELF_GRID, if (now.3).0 { "1" } else { "0" }));
         done = done.and_then(|()| db.set_setting(SHELF_SCALE, &(now.3).1.to_string()));
+        done = done.and_then(|()| db.set_setting(VOICE_SPEED, &(now.4).0.to_string()));
+        done = done.and_then(|()| db.set_setting(VOICE_VOLUME, &(now.4).1.to_string()));
         for (key, v) in look::KEYS.iter().zip(now.2) {
             done = done.and_then(|()| db.set_setting(key, &v.to_string()));
         }

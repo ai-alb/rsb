@@ -14,6 +14,10 @@ pub enum Action {
     NextHit,
     PrevHit,
     Define,
+    ReadAloud,
+    StopReading,
+    PrevSentence,
+    NextSentence,
     Back,
     Recents,
     Fullscreen,
@@ -21,7 +25,7 @@ pub enum Action {
     Settings,
 }
 
-pub const COUNT: usize = 11;
+pub const COUNT: usize = 15;
 
 /// In the order of the key editor; the position of an action is its number (`as usize`).
 pub const ALL: [Action; COUNT] = [
@@ -31,6 +35,10 @@ pub const ALL: [Action; COUNT] = [
     Action::NextHit,
     Action::PrevHit,
     Action::Define,
+    Action::ReadAloud,
+    Action::StopReading,
+    Action::PrevSentence,
+    Action::NextSentence,
     Action::Back,
     Action::Recents,
     Action::Fullscreen,
@@ -47,6 +55,10 @@ impl Action {
             Action::NextHit => "Next hit",
             Action::PrevHit => "Previous hit",
             Action::Define => "Define selected word",
+            Action::ReadAloud => "Read aloud, pause",
+            Action::StopReading => "Stop reading",
+            Action::PrevSentence => "Previous sentence",
+            Action::NextSentence => "Next sentence",
             Action::Back => "Back",
             Action::Recents => "Recent books",
             Action::Fullscreen => "Fullscreen",
@@ -64,6 +76,10 @@ impl Action {
             Action::NextHit => "key_next_hit",
             Action::PrevHit => "key_prev_hit",
             Action::Define => "key_define",
+            Action::ReadAloud => "key_read",
+            Action::StopReading => "key_stop_reading",
+            Action::PrevSentence => "key_prev_sentence",
+            Action::NextSentence => "key_next_sentence",
             Action::Back => "key_back",
             Action::Recents => "key_recents",
             Action::Fullscreen => "key_fullscreen",
@@ -95,6 +111,10 @@ const DEFAULTS: [Binding; COUNT] = [
     plain(Key::N),
     Binding { key: Key::N, ctrl: false, alt: false, shift: true },
     plain(Key::D),
+    plain(Key::R),
+    Binding { key: Key::R, ctrl: false, alt: false, shift: true },
+    plain(Key::OpenBracket),
+    plain(Key::CloseBracket),
     plain(Key::B),
     plain(Key::O),
     plain(Key::F),

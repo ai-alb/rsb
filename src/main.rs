@@ -3,6 +3,7 @@
 mod epub;
 mod fonts;
 mod inline;
+mod note;
 mod pictures;
 mod scroll;
 mod theme;
@@ -63,6 +64,17 @@ struct App {
     glide: scroll::Glide,
     /// Decoded pictures; None = could not be decoded.
     textures: Textures,
+    /// Footnote preview.
+    note: note::Preview,
+}
+
+/// What the pointer did to the text this frame.
+#[derive(Default)]
+struct Hits {
+    /// Link clicked.
+    click: Option<usize>,
+    /// Note call-out under the pointer (nearest one).
+    call: Option<note::Hit>,
 }
 
 type Textures = HashMap<usize, Option<egui::TextureHandle>>;
@@ -153,13 +165,14 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
 /// Returns the first block on screen.
-fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, click: &mut Option<usize>) -> usize {
+fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, hits: &mut Hits) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
     let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
     let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
     let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
     let width = ui.available_width();
     let clip = ui.clip_rect();
+    let pointer = ui.input(|i| i.pointer.hover_pos());
     let zoom = body / BODY_SIZE;
     let mut first = None;
     let mut used = HashSet::new();
@@ -251,7 +264,15 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
                     }
                     if response.clicked() {
                         if let Some(l) = response.interact_pointer_pos().and_then(link) {
-                            *click = Some(l);
+                            hits.click = Some(l);
+                        }
+                    }
+                    // Note call-out near the pointer: the footnote preview.
+                    if let Some(p) = pointer.filter(|p| rect.expand2(note::zone()).contains(*p)) {
+                        if let Some(hit) = note::call_out_at(book, block, &galley, pos, p) {
+                            if hits.call.is_none_or(|(_, _, d)| hit.2 < d) {
+                                hits.call = Some(hit);
+                            }
                         }
                     }
                 }
@@ -308,10 +329,13 @@ impl eframe::App for App {
         }
         // Fullscreen: F toggles, Esc leaves it.
         let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none(), i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
-        if key_f || (key_esc && full) {
+        if key_esc && self.note.is_open() {
+            // Esc closes the footnote preview first.
+            self.note.dismiss();
+        } else if key_f || (key_esc && full) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
-        let mut clicked: Option<usize> = None;
+        let mut hits = Hits::default();
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
@@ -329,7 +353,7 @@ impl eframe::App for App {
             // The wheel is left to `scroll::Glide`.
             let source = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
             let mut area = egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).scroll_source(source);
-            if let Some(offset) = self.glide.step(ui.ctx()) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx())) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -355,7 +379,7 @@ impl eframe::App for App {
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
-                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut clicked);
+                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -364,6 +388,8 @@ impl eframe::App for App {
                 });
             });
             self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
+            let colors = theme::colors(TEXT_PCT, BACK_PCT);
+            self.note.update(ui.ctx(), book, hits.call, out.state.clamped_offset().y, self.size.round(), LINE, &colors);
             // Zoom percentage, top right, left of the scroll bar.
             if let Some(since) = self.zoom_shown {
                 let left = ZOOM_SHOWN.saturating_sub(since.elapsed());
@@ -383,7 +409,7 @@ impl eframe::App for App {
                 }
             }
         });
-        if let Some(link) = clicked {
+        if let Some(link) = hits.click {
             let ctx = ui.ctx().clone();
             self.follow(&ctx, link);
         }

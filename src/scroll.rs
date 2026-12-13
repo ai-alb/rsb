@@ -30,8 +30,9 @@ impl Glide {
         self.active = false;
     }
 
-    /// Call before the scroll area. Returns the offset to set, if gliding.
-    pub fn step(&mut self, ctx: &egui::Context) -> Option<f32> {
+    /// Call before the scroll area. Returns the offset to set, if gliding. `held`: the wheel belongs to something else
+    /// (the footnote preview), so it does not move the book.
+    pub fn step(&mut self, ctx: &egui::Context, held: bool) -> Option<f32> {
         let ppp = ctx.pixels_per_point();
         let (wheel, dt, pressed) = ctx.input(|i| {
             // The window margin right of the bar counts as the bar.
@@ -43,7 +44,7 @@ impl Glide {
                     continue;
                 };
                 // Ctrl + wheel is zoom, Shift + wheel is sideways.
-                if modifiers.ctrl || modifiers.command || modifiers.shift {
+                if held || modifiers.ctrl || modifiers.command || modifiers.shift {
                     continue;
                 }
                 let notches = match unit {

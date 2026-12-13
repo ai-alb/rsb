@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::css::Raise;
+use crate::css::{Align, Raise};
 use crate::epub::{Block, Book, Link, Span};
 use crate::inline;
 use crate::theme::Colors;
@@ -174,7 +174,13 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
         }
         let start = text.len();
         text.push_str(part);
-        spans.push(Span { start, end: text.len(), link: None, style: span.style, back: false });
+        // Html shows the note outside the book's CSS: only tags count (bold, italic, raised, headings), not the book's
+        // font sizes. So sizes go back to the body size, except raised marks and headings.
+        let mut style = span.style;
+        if !block.heading && style.raise == Raise::None {
+            style.scale = 1.0;
+        }
+        spans.push(Span { start, end: text.len(), link: None, style, back: false });
     }
     if strip {
         let cut = text.len() - text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '.' | ')' | ']')).len();
@@ -194,7 +200,7 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
     if text.is_empty() || spans.is_empty() {
         return None;
     }
-    Some(Block { text, spans, heading: block.heading, chapter_start: false, picture: None, align: block.align, indent: 0.0, scale: block.scale, space: 0.0 })
+    Some(Block { text, spans, heading: block.heading, chapter_start: false, picture: None, align: Align::Unset, indent: 0.0, scale: 1.0, space: 0.0 })
 }
 
 /// The preview: waiting to open, open, or idle.

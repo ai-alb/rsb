@@ -9,26 +9,39 @@ use crate::numbers;
 use crate::stress::{apply_stress, PRIMARY, SECONDARY};
 use crate::tokens::{is_alpha, Token};
 
-/// What the words after the current one tell (html `ctx`): does the next sound start with a vowel (`None`: a pause comes), and
-/// is the next word `to`.
+/// What the words around the current one tell (html `ctx`): does the next sound start with a vowel (`None`: a pause comes), and
+/// is the next word `to`. `shout` and `after_article` are not in the html: see `Lexicon::lookup`.
 #[derive(Clone, Copy)]
 pub struct Ctx {
     pub future_vowel: Option<bool>,
     pub future_to: bool,
+    /// The sentence has capitals only, so the capitals of a word tell nothing.
+    pub shout: bool,
+    /// The word before is `the`, `a` or `an`.
+    pub after_article: bool,
 }
 
-/// A dictionary entry: one sound, or one sound for each tag (`DEFAULT` for the rest, `None` before a pause).
+/// A dictionary entry: one sound, or one sound for each tag (`DEFAULT` for the rest, `None` before a pause). A tag with no sound
+/// (JSON `null`) says the word is read letter by letter for that tag.
 #[derive(Clone)]
 enum Entry {
     One(String),
-    Tags(HashMap<String, String>),
+    Tags(HashMap<String, Option<String>>),
 }
 
 impl Entry {
     fn default(&self) -> Option<String> {
         match self {
             Entry::One(s) => Some(s.clone()),
-            Entry::Tags(t) => t.get("DEFAULT").cloned(),
+            Entry::Tags(t) => t.get("DEFAULT").cloned().flatten(),
+        }
+    }
+
+    /// Some tag has no sound: the word in capitals can be an acronym (`US`, `IT`).
+    fn has_null(&self) -> bool {
+        match self {
+            Entry::One(_) => false,
+            Entry::Tags(t) => t.values().any(Option::is_none),
         }
     }
 
@@ -42,7 +55,7 @@ impl Entry {
         } else {
             parent_tag(tag)
         };
-        key.and_then(|k| t.get(&k)).or_else(|| t.get("DEFAULT")).cloned()
+        key.and_then(|k| t.get(&k)).or_else(|| t.get("DEFAULT")).cloned().flatten()
     }
 }
 
@@ -143,7 +156,15 @@ fn read_dictionary(text: &str, name: &str) -> Result<HashMap<String, Entry>, Str
         let entry = match value {
             Json::Str(s) => Entry::One(s),
             Json::Obj(tags) => {
-                let t: HashMap<String, String> = tags.into_iter().filter_map(|(k, v)| if let Json::Str(s) = v { Some((k, s)) } else { None }).collect();
+                // `null` (read as `Other`) is kept: html `lookup` reads the letters for it.
+                let t: HashMap<String, Option<String>> = tags
+                    .into_iter()
+                    .filter_map(|(k, v)| match v {
+                        Json::Str(s) => Some((k, Some(s))),
+                        Json::Other => Some((k, None)),
+                        _ => None,
+                    })
+                    .collect();
                 if t.is_empty() {
                     continue;
                 }
@@ -256,7 +277,7 @@ impl Lexicon {
         if matches!(word, "used" | "Used" | "USED") {
             if (tag == "VBD" || tag == "JJ") && ctx.future_to {
                 return match self.golds.get("used") {
-                    Some(Entry::Tags(t)) => t.get("VBD").cloned(),
+                    Some(Entry::Tags(t)) => t.get("VBD").cloned().flatten(),
                     _ => None,
                 };
             }
@@ -296,7 +317,21 @@ impl Lexicon {
             None if nnp != Some(true) => self.silvers.get(&word),
             None => None,
         };
-        let mut ps = entry.and_then(|e| e.pick(tag, ctx));
+        // Not in the html: a word in capitals that has a `null` tag (`US`, `IT`) is an acronym, read as letters whatever the tag
+        // says (the tagger is unsure about capitals). Two cases keep the word: a sentence of capitals only (a heading: `JOIN US`),
+        // unless `the`, `a` or `an` comes before (`THE US ARMY`). Ctx `None` (a number word): the html way.
+        let acronym = ctx.is_some() && is_upper(&word) && entry.is_some_and(Entry::has_null);
+        let shout = ctx.is_some_and(|c| c.shout && !c.after_article);
+        let mut ps = match entry {
+            Some(e) if acronym => {
+                if shout {
+                    e.default()
+                } else {
+                    None
+                }
+            }
+            _ => entry.and_then(|e| e.pick(tag, ctx)),
+        };
         if ps.is_none() || (nnp == Some(true) && !ps.as_ref().is_some_and(|p| p.contains(PRIMARY))) {
             if let Some(p) = self.get_nnp(&word) {
                 return Some(p);

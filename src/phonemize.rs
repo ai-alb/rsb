@@ -171,7 +171,27 @@ fn context(ctx: Ctx, ps: Option<&str>, tok: &Token) -> Ctx {
         }
     }
     let future_to = tok.text == "to" || tok.text == "To" || (tok.text == "TO" && (tok.tag == "TO" || tok.tag == "IN"));
-    Ctx { future_vowel: vowel, future_to }
+    Ctx { future_vowel: vowel, future_to, shout: ctx.shout, after_article: false }
+}
+
+/// The sentence has capital letters only, three at least: a heading or a shout, where capitals tell nothing about a word.
+fn loud(text: &str) -> bool {
+    let mut capitals = 0;
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        if c.is_lowercase() {
+            return false;
+        }
+        if c.is_uppercase() {
+            capitals += 1;
+        }
+    }
+    capitals >= 3
+}
+
+/// The word before item `at` is `the`, `a` or `an`.
+fn after_article(items: &[Item], at: usize) -> bool {
+    let Some(Item::One(t)) = at.checked_sub(1).and_then(|k| items.get(k)) else { return false };
+    ["the", "a", "an"].iter().any(|w| t.text.eq_ignore_ascii_case(w))
 }
 
 /// Sounds for the parts of a word that have none, and the stress of a word of several parts (html `resolveTokens`).
@@ -287,12 +307,13 @@ impl Phonemizer {
     pub fn phonemize(&self, text: &str, mut names: Option<&mut Names>) -> String {
         let text = plain_letters(text);
         let mut items = retokenize(self.tag(text.trim_start()));
-        let mut ctx = Ctx { future_vowel: None, future_to: false };
+        let mut ctx = Ctx { future_vowel: None, future_to: false, shout: loud(&text), after_article: false };
         for at in (0..items.len()).rev() {
+            let article = after_article(&items, at);
             match &mut items[at] {
                 Item::One(w) => {
                     if w.phonemes.is_none() {
-                        w.phonemes = self.lexicon.call(w, ctx);
+                        w.phonemes = self.lexicon.call(w, Ctx { after_article: article, ..ctx });
                     }
                     if w.phonemes.is_none() {
                         if let Some(n) = names.as_deref_mut() {
@@ -307,7 +328,7 @@ impl Phonemizer {
                     while left < right {
                         let span = &w[left..right];
                         let tk = if span.iter().any(|t| t.alias.is_some() || t.phonemes.is_some()) { None } else { Some(merge(span, None)) };
-                        let found = tk.as_ref().and_then(|tk| self.lexicon.call(tk, ctx).map(|ps| (tk.clone(), ps)));
+                        let found = tk.as_ref().and_then(|tk| self.lexicon.call(tk, Ctx { after_article: article, ..ctx }).map(|ps| (tk.clone(), ps)));
                         if let Some((tk, ps)) = found {
                             ctx = context(ctx, Some(&ps), &tk);
                             w[left].phonemes = Some(ps);

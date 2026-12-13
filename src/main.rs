@@ -4,6 +4,7 @@ mod actions;
 mod bar;
 mod blank;
 mod contents;
+mod copymenu;
 mod css;
 mod chunks;
 mod db;
@@ -146,6 +147,8 @@ struct App {
     display: display::Display,
     /// The settings window: shortcuts and library settings.
     prefs: prefs::Prefs,
+    /// Right-click menu on selected text (Copy, Define).
+    copy_menu: copymenu::Menu,
     /// Read aloud.
     voice: voice::Voice,
     /// The read aloud dialog.

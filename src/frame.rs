@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{bar, define, fonts, keys, left, library, look, prefs, readbox, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
+use crate::{bar, copymenu, define, fonts, keys, left, library, look, prefs, readbox, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
@@ -361,6 +361,24 @@ impl eframe::App for App {
             Some(prefs::Request::Keys) => self.save_keys(),
             Some(prefs::Request::Library(action)) => picked = Some(action),
             None => {}
+        }
+        // Right-click menu on selected text (`copymenu.rs`). The press was taken out of the input, the text comes one frame later.
+        if let Some((at, text)) = define::menu(ui.ctx()) {
+            if !shelf && !text.trim().is_empty() {
+                self.copy_menu.open(at, text);
+            }
+        }
+        if let Some((pick, text)) = self.copy_menu.show(ui.ctx(), &colors) {
+            match pick {
+                copymenu::Pick::Copy => ui.ctx().copy_text(text),
+                copymenu::Pick::Define => {
+                    if let Some(url) = define::url(&text) {
+                        if let Err(e) = define::open(&url) {
+                            self.message = Some((format!("Cannot open the browser: {e}"), Instant::now()));
+                        }
+                    }
+                }
+            }
         }
         if let Some(action) = picked {
             let ctx = ui.ctx().clone();

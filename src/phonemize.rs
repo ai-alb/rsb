@@ -288,15 +288,24 @@ impl Phonemizer {
     }
 
     /// The tokens of the text with their tags: the rule tag, or the perceptron's for a word it knows (html `tokenize` of the class).
-    fn tag(&self, text: &str) -> Vec<Token> {
+    /// `fold`: the sentence is in capitals only. Not in the html: the tags are guessed from the words in lower case (a word of more
+    /// than one letter), else every such word is a name (`ARRIVED` read letter by letter). The tokens keep their own letters.
+    fn tag(&self, text: &str, fold: bool) -> Vec<Token> {
         let toks = tokens::tokenize(text);
-        let words: Vec<String> = toks.iter().map(|t| t.0.clone()).collect();
+        let folded: Vec<(String, bool)>;
+        let seen: &[(String, bool)] = if fold {
+            folded = toks.iter().map(|t| (if t.0.chars().count() > 1 { t.0.to_lowercase() } else { t.0.clone() }, t.1)).collect();
+            &folded
+        } else {
+            &toks
+        };
+        let words: Vec<String> = seen.iter().map(|t| t.0.clone()).collect();
         let mut quotes = [0usize; 2];
         let mut out = Vec::with_capacity(toks.len());
         for i in 0..toks.len() {
             // The rule runs for every token: it counts the quotes.
-            let rule = tokens::rule_tag(&toks, i, &mut quotes);
-            let tag = if self.tags.knows(&toks[i].0.to_lowercase()) { self.tags.tag_of(&words, i) } else { rule.to_owned() };
+            let rule = tokens::rule_tag(seen, i, &mut quotes);
+            let tag = if self.tags.knows(&seen[i].0.to_lowercase()) { self.tags.tag_of(&words, i) } else { rule.to_owned() };
             out.push(Token::new(toks[i].0.clone(), tag, toks[i].1));
         }
         out
@@ -306,8 +315,9 @@ impl Phonemizer {
     /// words no dictionary has; without it they stay silent.
     pub fn phonemize(&self, text: &str, mut names: Option<&mut Names>) -> String {
         let text = plain_letters(text);
-        let mut items = retokenize(self.tag(text.trim_start()));
-        let mut ctx = Ctx { future_vowel: None, future_to: false, shout: loud(&text), after_article: false };
+        let shout = loud(&text);
+        let mut items = retokenize(self.tag(text.trim_start(), shout));
+        let mut ctx = Ctx { future_vowel: None, future_to: false, shout, after_article: false };
         for at in (0..items.len()).rev() {
             let article = after_article(&items, at);
             match &mut items[at] {

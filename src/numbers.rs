@@ -226,6 +226,49 @@ pub fn get_number(word: &str, currency: Option<char>, head: bool) -> Option<Numb
     Some(Number { words: out, suffix: suffix.to_owned() })
 }
 
+/// Not in the html: `2005-2010` (or with an en dash) is said "2005 to 2010", the hyphen says nothing. Only two numbers of 1 to 4
+/// digits with nothing joined to them: not `2005-10-12`, `555-1234-5`, `COVID-19`, `1,250-1,300`, `3:30-4:30`, `v1.2-3`.
+pub fn fix_ranges(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 8);
+    for (i, ch) in c.iter().enumerate() {
+        if matches!(*ch, '-' | '\u{2013}') && range_at(&c, i) {
+            out.push_str(" to ");
+        } else {
+            out.push(*ch);
+        }
+    }
+    out
+}
+
+/// The dash at `at` sits between two numbers of 1 to 4 digits that nothing else is joined to.
+fn range_at(c: &[char], at: usize) -> bool {
+    let digit = |k: usize| c.get(k).is_some_and(|x| x.is_ascii_digit());
+    let mut left = at;
+    while left > 0 && digit(left - 1) {
+        left -= 1;
+    }
+    if at - left == 0 || at - left > 4 {
+        return false;
+    }
+    if left > 0 && (c[left - 1].is_alphanumeric() || matches!(c[left - 1], ':' | '.' | ',' | '/' | '-' | '\u{2013}' | '$' | '\u{a3}' | '\u{20ac}' | '#' | '+' | '_')) {
+        return false;
+    }
+    let mut right = at + 1;
+    while digit(right) {
+        right += 1;
+    }
+    if right - (at + 1) == 0 || right - (at + 1) > 4 {
+        return false;
+    }
+    match c.get(right).copied() {
+        None => true,
+        Some(x) if x.is_alphanumeric() || matches!(x, ':' | '/' | '-' | '\u{2013}' | '_') => false,
+        Some('.' | ',') => !digit(right + 1),
+        Some(_) => true,
+    }
+}
+
 /// Clock times the html rewrites before it reads (`fixTimes`): misaki says "ten zero zero" for 10:00 and "two zero five" for 2:05,
 /// and "3.30 pm" as a decimal. 10:00 - "10 o'clock", 0:00 - "midnight", 14:00 - "14 hundred hours", 2:05 - "2 oh 5",
 /// 3.30 pm - "3:30 pm". Other times are left as they are (hour 0-24, minutes 00-59).

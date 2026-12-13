@@ -110,7 +110,7 @@ pub fn sounds(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>
         Some(Json::Num(n)) => Some(*n as i64),
         _ => None,
     };
-    let said = phonemizer.phonemize(&numbers::fix_times(text), Some(names));
+    let said = phonemizer.phonemize(&numbers::fix_times(&numbers::fix_ranges(text)), Some(names));
     said.chars().filter_map(|c| id(c).map(|i| (c, i))).collect()
 }
 

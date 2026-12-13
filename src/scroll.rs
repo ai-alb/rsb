@@ -32,6 +32,7 @@ impl Glide {
 
     /// Call before the scroll area. Returns the offset to set, if gliding.
     pub fn step(&mut self, ctx: &egui::Context) -> Option<f32> {
+        let ppp = ctx.pixels_per_point();
         let (wheel, dt, pressed) = ctx.input(|i| {
             // The window margin right of the bar counts as the bar.
             let over_bar = i.pointer.hover_pos().is_some_and(|p| p.x >= self.bar_left);
@@ -52,16 +53,19 @@ impl Glide {
                 };
                 wheel -= notches * step;
             }
-            (wheel, i.stable_dt, i.pointer.any_pressed())
+            (wheel, i.unstable_dt, i.pointer.any_pressed())
         });
         if pressed {
             self.active = false;
         }
+        // The first frame of a glide has no frame time of its own: assume 60 Hz.
+        let mut dt = dt.clamp(0.0005, 0.05);
         if wheel != 0.0 {
             if !self.active {
                 self.active = true;
                 self.pos = self.offset;
                 self.target = self.offset;
+                dt = 1.0 / 60.0;
             }
             self.target = (self.target + wheel).clamp(0.0, self.max);
         }
@@ -73,10 +77,11 @@ impl Glide {
             self.pos = self.target;
             self.active = false;
         } else {
-            self.pos += rest * (1.0 - (-RATE * dt.clamp(0.0005, 0.032)).exp());
+            self.pos += rest * (1.0 - (-RATE * dt).exp());
         }
         ctx.request_repaint();
-        Some(self.pos)
+        // Whole screen pixels only: every block then moves by the same whole pixels, so lines do not shimmer.
+        Some((self.pos * ppp).round() / ppp)
     }
 
     /// Call after the scroll area with what it ended up with.

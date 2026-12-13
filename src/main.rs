@@ -244,6 +244,11 @@ impl eframe::App for App {
                 self.jump(&ctx, block);
             }
         }
+        // Fullscreen: F toggles, Esc leaves it.
+        let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none(), i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
+        if key_f || (key_esc && full) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+        }
         let mut clicked: Option<usize> = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {

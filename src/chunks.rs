@@ -26,6 +26,21 @@ const SHORT: usize = 80;
 /// Silence that `trim` keeps before the first sound and after the last, in milliseconds.
 const LEAD: usize = 40;
 const TAIL: usize = 120;
+/// Extra silence the call gets inside, seconds, by the mark that ends the part. The model's own stop at a mark is short.
+/// Placeholder values until the user has listened.
+fn gap(mark: char) -> f32 {
+    match mark {
+        '.' | '!' | '?' | '\u{2026}' => 0.30,
+        ';' | ':' => 0.22,
+        '\u{2014}' | '\u{2013}' => 0.18,
+        ',' => 0.14,
+        _ => 0.0,
+    }
+}
+/// The last mark of a text, not counting white space and closing quotes or brackets after it.
+fn last_mark(text: &str) -> Option<char> {
+    text.trim_end().trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']).chars().last()
+}
 /// Sentences before a clicked one that are made with it, so that it does not start flat.
 const CONTEXT: usize = 2;
 /// Seconds kept before a clicked word when the sound ahead of it is cut away.
@@ -229,6 +244,8 @@ impl Maker {
                 })
                 .collect();
             let mut timed = Vec::new();
+            // Silence to add: (second in the call, length in seconds).
+            let mut gaps: Vec<(f32, f32)> = Vec::new();
             if !at.is_empty() {
                 for (k, s) in parts.iter().enumerate() {
                     let lo = if k == 0 { 0 } else { ends[k - 1] };
@@ -253,11 +270,28 @@ impl Maker {
                         }
                     }
                     let times = words::times(&ps, lo, &at, &counts, &lens);
+                    let first = timed.len();
                     for (&(a, b), t) in found.iter().zip(times) {
                         timed.push(Timed { block: s.block, from: s.from + a, to: s.from + b, start: (t.0 - offset).clamp(0.0, seconds) });
                     }
+                    // A mark inside the sentence (`,` `;` `:` a dash): a stop before the next word.
+                    for k in 0..(timed.len() - first).saturating_sub(1) {
+                        let g = last_mark(&text[found[k].0..found[k + 1].0]).map_or(0.0, gap);
+                        if g > 0.0 {
+                            gaps.push((timed[first + k + 1].start, g));
+                        }
+                    }
                 }
             }
+            // The end of each sentence but the last.
+            for (k, s) in parts.iter().enumerate().take(parts.len().saturating_sub(1)) {
+                if let (Some(&m), Some(c)) = (marks.get(k), last_mark(&s.whole[s.from..s.to])) {
+                    if gap(c) > 0.0 {
+                        gaps.push((m, gap(c)));
+                    }
+                }
+            }
+            let (samples, marks, timed) = widen(samples, marks, timed, gaps);
             (samples, marks, timed)
         } else {
             (Vec::new(), vec![0.0; ends.len()], Vec::new())
@@ -294,10 +328,10 @@ pub fn sentences(text: &str) -> Vec<&str> {
 fn pause(text: &str, paragraph_end: bool) -> Duration {
     let mark = text.trim_end().trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']).chars().last();
     let whole: usize = match mark {
-        Some('!') if !paragraph_end => 300,
-        Some('.' | '?' | '\u{2026}') if !paragraph_end => 380,
-        _ if paragraph_end => 600,
-        Some(',' | ';' | ':' | '\u{2014}' | '\u{2013}') => 250,
+        Some('!') if !paragraph_end => 450,
+        Some('.' | '?' | '\u{2026}') if !paragraph_end => 520,
+        _ if paragraph_end => 800,
+        Some(',' | ';' | ':' | '\u{2014}' | '\u{2013}') => 330,
         // Cut in the middle of a sentence.
         _ => 0,
     };
@@ -339,6 +373,32 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
     let start = first.saturating_sub(RATE * LEAD / 1000);
     let end = (last + 1 + RATE * TAIL / 1000).min(wave.len());
     (&wave[start..end], start)
+}
+
+/// The sound with silence put in at the given seconds. Marks (ends of sentences) and word starts move with it: a word that starts
+/// at the place of a gap comes after it, a mark at the place stays before it.
+fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps: Vec<(f32, f32)>) -> (Vec<f32>, Vec<f32>, Vec<Timed>) {
+    if gaps.is_empty() {
+        return (samples, marks, timed);
+    }
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::with_capacity(samples.len() + (gaps.iter().map(|g| g.1).sum::<f32>() * RATE as f32) as usize);
+    let mut done = 0usize;
+    for &(at, length) in &gaps {
+        let to = ((at.max(0.0) * RATE as f32) as usize).clamp(done, samples.len());
+        out.extend_from_slice(&samples[done..to]);
+        out.resize(out.len() + (length * RATE as f32) as usize, 0.0);
+        done = to;
+    }
+    out.extend_from_slice(&samples[done..]);
+    let moved = |t: f32, tie: bool| t + gaps.iter().filter(|g| if tie { g.0 <= t } else { g.0 < t }).map(|g| g.1).sum::<f32>();
+    for m in &mut marks {
+        *m = moved(*m, false);
+    }
+    for w in &mut timed {
+        w.start = moved(w.start, true);
+    }
+    (out, marks, timed)
 }
 
 /// The sound with a short fade in and out.

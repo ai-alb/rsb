@@ -19,6 +19,8 @@ pub struct Ctx {
     pub shout: bool,
     /// The word before is `the`, `a` or `an`.
     pub after_article: bool,
+    /// The word before is an ordinary word in capitals (`TELL US`): a shout in the middle of a sentence.
+    pub after_caps: bool,
 }
 
 /// A dictionary entry: one sound, or one sound for each tag (`DEFAULT` for the rest, `None` before a pause). A tag with no sound
@@ -321,7 +323,7 @@ impl Lexicon {
         // says (the tagger is unsure about capitals). Two cases keep the word: a sentence of capitals only (a heading: `JOIN US`),
         // unless `the`, `a` or `an` comes before (`THE US ARMY`). Ctx `None` (a number word): the html way.
         let acronym = ctx.is_some() && is_upper(&word) && entry.is_some_and(Entry::has_null);
-        let shout = ctx.is_some_and(|c| c.shout && !c.after_article);
+        let shout = ctx.is_some_and(|c| (c.shout && !c.after_article) || c.after_caps);
         let mut ps = match entry {
             Some(e) if acronym => {
                 if shout {
@@ -339,6 +341,16 @@ impl Lexicon {
             ps = None;
         }
         apply_stress(ps, stress)
+    }
+
+    /// The text is an ordinary word in capitals (`TELL`, `ARMY`), not an acronym: two letters or more, a dictionary has it, and no
+    /// tag of it is read as letters.
+    pub fn plain_caps(&self, text: &str) -> bool {
+        if text.chars().count() < 2 || !text.chars().all(char::is_alphabetic) || !is_upper(text) {
+            return false;
+        }
+        let word = text.to_lowercase();
+        self.golds.get(&word).or_else(|| self.silvers.get(&word)).is_some_and(|e| !e.has_null())
     }
 
     /// The sound with `s` after it (html `_s`; British).

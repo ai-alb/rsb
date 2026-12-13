@@ -1,6 +1,6 @@
 //! Keyboard shortcuts (user 2026-12-13): every action has one key, or a modifier and a key (`Ctrl+T`). The user
 //! changes them in the settings window (`prefs.rs`); they are kept in the database (`settings.rs`).
-//! Fixed: `Esc` (it leaves the key editor and closes panels) and `Alt + Left` (a second key for Back).
+//! Fixed: `Esc` (it leaves the key editor and closes panels).
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -137,11 +137,6 @@ pub fn conflict(binding: Binding, except: Action) -> Option<Action> {
     ALL.iter().copied().find(|a| *a != except && get(*a) == binding)
 }
 
-/// A binding that cannot be given to an action, and why.
-pub fn reserved(binding: Binding) -> Option<&'static str> {
-    (binding.key == Key::ArrowLeft && binding.alt && !binding.ctrl && !binding.shift).then_some("Alt + Left is always Back.")
-}
-
 /// As shown to the user: `Ctrl + Shift + N`.
 pub fn text(binding: Binding) -> String {
     let mut s = String::new();
@@ -190,7 +185,7 @@ pub fn decode(text: &str) -> Option<Binding> {
 pub fn load(read: impl Fn(&str) -> Option<String>) {
     let mut next = DEFAULTS;
     for action in ALL {
-        if let Some(binding) = read(action.db_key()).and_then(|s| decode(&s)).filter(|b| reserved(*b).is_none()) {
+        if let Some(binding) = read(action.db_key()).and_then(|s| decode(&s)) {
             next[action as usize] = binding;
         }
     }

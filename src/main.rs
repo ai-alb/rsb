@@ -573,8 +573,8 @@ impl eframe::App for App {
             Some(_) => ui.ctx().request_repaint(),
             None => self.flash = None,
         }
-        // Back: its key or Alt + Left, to where the last link was clicked.
-        let back = k_back || ui.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft));
+        // Back: its key or the mouse's back button, to where the last jump was made.
+        let back = k_back || ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
         if back && !self.on_shelf() {
             if let Some(block) = self.history.pop() {
                 let ctx = ui.ctx().clone();

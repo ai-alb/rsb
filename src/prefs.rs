@@ -97,9 +97,7 @@ impl Prefs {
                 })
             });
             if let Some(binding) = got {
-                if let Some(why) = keys::reserved(binding) {
-                    self.refused = Some(why.to_owned());
-                } else if let Some(other) = keys::conflict(binding, action) {
+                if let Some(other) = keys::conflict(binding, action) {
                     self.refused = Some(format!("{} is used for {}.", keys::text(binding), other.label()));
                 } else {
                     keys::set(action, binding);

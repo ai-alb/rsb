@@ -19,6 +19,8 @@ pub struct Span {
     /// Index into `Book::links`.
     pub link: Option<usize>,
     pub style: Style,
+    /// The book marks this link as the way back from a note (`epub:type` or `role` "backlink").
+    pub back: bool,
 }
 
 /// Where a link goes. `Anchor` only lives while the book is read; `open` turns it into `Block` or `Dead`.

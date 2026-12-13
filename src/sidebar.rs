@@ -180,7 +180,7 @@ impl Sidebar {
         let width = self.width.unwrap_or(WIDTH).max(WIDTH_MIN).min(limit);
         let size = egui::vec2(width, (screen.bottom() - from).max(1.0));
         let at = egui::pos2(screen.left(), from);
-        egui::Area::new(egui::Id::new("contents panel")).order(egui::Order::Middle).fixed_pos(at).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("contents panel")).order(egui::Order::Middle).fixed_pos(at).show(ctx, |ui| {
             // The whole rectangle takes clicks, so that none reach the book below.
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
             let shadow = egui::Shadow { offset: [4, 0], blur: 16, spread: 0, color: Color32::from_black_alpha(80) };
@@ -199,7 +199,7 @@ impl Sidebar {
             }
             // The grip, drawn last so that it lies over the rows.
             let strip = egui::Rect::from_min_max(egui::pos2(rect.right() - GRIP, rect.top()), rect.right_bottom());
-            let grip = ui.interact(strip, ui.id().with("grip"), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            let grip = ui.interact(strip, ui.scope_id().with("grip"), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
             if grip.hovered() || grip.dragged() {
                 ui.painter().vline(rect.right() - 1.0, rect.y_range(), Stroke::new(2.0, theme::ACCENT));
             }
@@ -358,7 +358,7 @@ fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mu
             let height = title.size().y + snippet.as_ref().map_or(0.0, |s| s.size().y + gap) + gap + when.size().y + 2.0 * pad;
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
             let main = egui::Rect::from_min_size(rect.min, egui::vec2(body, height));
-            let response = ui.interact(main, ui.id().with(("mark", mark.id)), egui::Sense::click());
+            let response = ui.interact(main, ui.scope_id().with(("mark", mark.id)), egui::Sense::click());
             let ink = if response.hovered() { theme::ACCENT } else { colors.fg };
             let x = rect.left() + PAD.x;
             let mut y = rect.top() + pad;
@@ -377,7 +377,7 @@ fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mu
             }
             let spot = egui::pos2(rect.right() - 8.0 * theme::ZOOM - close_size / 2.0, rect.center().y);
             let cross = egui::Rect::from_center_size(spot, egui::Vec2::splat(close_size));
-            if widgets::close(ui, cross, ui.id().with(("unmark", mark.id)), icons, colors.border, colors).on_hover_text("Delete bookmark").clicked() {
+            if widgets::close(ui, cross, ui.scope_id().with(("unmark", mark.id)), icons, colors.border, colors).on_hover_text("Delete bookmark").clicked() {
                 *act = Some(Action::DeleteBookmark(mark.id));
             }
         }

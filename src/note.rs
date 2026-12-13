@@ -161,12 +161,12 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
     for span in &block.spans {
         let part = &block.text[span.start..span.end];
         let points = span.link.is_some_and(|l| !matches!(book.links.get(l), Some(Link::Url(_))));
-        if points && is_back(part) {
+        if points && (span.back || is_back(part)) {
             continue;
         }
         let start = text.len();
         text.push_str(part);
-        spans.push(Span { start, end: text.len(), link: None, style: span.style });
+        spans.push(Span { start, end: text.len(), link: None, style: span.style, back: false });
     }
     if strip {
         let cut = text.len() - text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '.' | ')' | ']')).len();

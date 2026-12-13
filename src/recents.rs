@@ -104,7 +104,7 @@ impl Panel {
             .corner_radius(10.0 * theme::ZOOM)
             .inner_margin(egui::Margin::same(POPUP_PAD as i8))
             .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) });
-        let area = egui::Area::new(egui::Id::new("recents popup")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("recents popup")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - 2.0 * POPUP_PAD - 2.0);
                 let room = (screen.bottom() - top - 30.0).max(80.0);
@@ -138,7 +138,7 @@ impl Panel {
             let height = cover_size.y.max(title.size().y + detail.size().y + 2.0) + 2.0 * pad.y;
             let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
             let main = egui::Rect::from_min_size(rect.min, egui::vec2(body, height));
-            let response = ui.interact(main, ui.id().with(("recent", book.path.as_str())), egui::Sense::click());
+            let response = ui.interact(main, ui.scope_id().with(("recent", book.path.as_str())), egui::Sense::click());
             if response.hovered() {
                 ui.painter().rect(main, 6.0 * zoom, Color32::TRANSPARENT, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
             }
@@ -162,7 +162,7 @@ impl Panel {
             }
             let spot = egui::pos2(rect.right() - close_size / 2.0 - 2.0, rect.center().y);
             let cross = egui::Rect::from_center_size(spot, egui::Vec2::splat(close_size));
-            if widgets::close(ui, cross, ui.id().with(("forget", book.path.as_str())), icons, edge, colors).on_hover_text("Remove from the list").clicked() {
+            if widgets::close(ui, cross, ui.scope_id().with(("forget", book.path.as_str())), icons, edge, colors).on_hover_text("Remove from the list").clicked() {
                 action = Some(Action::Forget(book.path.clone()));
             }
         }

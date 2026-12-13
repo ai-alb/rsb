@@ -14,6 +14,8 @@ struct Run {
     spans: Vec<Span>,
     /// Link and style the next characters get.
     link: Option<usize>,
+    /// The link is the way back from a note.
+    back: bool,
     style: Style,
     /// Style of the innermost block element.
     block: Style,
@@ -28,7 +30,7 @@ impl Run {
     fn mark(&mut self) {
         let end = self.text.len();
         if end > self.seg {
-            self.spans.push(Span { start: self.seg, end, link: self.link, style: self.style });
+            self.spans.push(Span { start: self.seg, end, link: self.link, style: self.style, back: self.back });
         }
         self.seg = end;
     }
@@ -103,6 +105,11 @@ fn classify(href: &str, ctx: &Ctx) -> Option<Link> {
     Some(Link::Anchor { file, frag: frag.to_owned() })
 }
 
+/// The book marks this link as the way back from a note (html `fnTy`: `epub:type` or `role` holds "backlink").
+fn is_backlink(node: roxmltree::Node) -> bool {
+    node.attributes().any(|a| matches!(a.name(), "type" | "role") && a.value().contains("backlink"))
+}
+
 /// Document-order walk without recursion (a deeply nested file must not overflow the stack).
 pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str) -> Option<usize>, ctx: &mut Ctx) {
     use roxmltree::NodeType;
@@ -155,6 +162,7 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                     if name == "a" {
                         run.mark();
                         run.link = None;
+                        run.back = false;
                     }
                     if name != "body" {
                         let bottom = open.pop().map_or(0.0, |(_, b)| b);
@@ -225,6 +233,7 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                         run.mark();
                         ctx.links.push(link);
                         run.link = Some(ctx.links.len() - 1);
+                        run.back = is_backlink(node);
                     }
                 }
                 if name == "br" && !run.text.is_empty() {

@@ -8,8 +8,8 @@ use crate::widgets;
 
 /// Bar height in points: the button plus 6 px of padding above and below (zoomed), and the line.
 const HEIGHT: f32 = 56.0;
-/// Room for the percent, and the space after it.
-const PERCENT_WIDTH: f32 = 3.5 * 13.0 * theme::ZOOM;
+/// Room for the time left and the percent ("99 min · 100%"), and the space after it.
+const PERCENT_WIDTH: f32 = 9.0 * 13.0 * theme::ZOOM;
 const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
 const GAP: f32 = 4.0 * theme::ZOOM;
 
@@ -25,6 +25,8 @@ pub enum Press {
 pub struct State<'a> {
     pub title: &'a str,
     pub percent: Option<usize>,
+    /// Minutes of reading left in the chapter.
+    pub left: Option<usize>,
     pub contents_open: bool,
     pub recents_open: bool,
     pub has_recents: bool,
@@ -76,7 +78,8 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             let (percent, _) = ui.allocate_exact_size(egui::vec2(PERCENT_WIDTH, icons::BOX), egui::Sense::hover());
             if let Some(p) = state.percent {
                 let ink = colors.fg.gamma_multiply(0.75);
-                ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, format!("{p}%"), widgets::font(13.0 * theme::ZOOM), ink);
+                let shown = state.left.map_or_else(|| format!("{p}%"), |m| format!("{m} min \u{b7} {p}%"));
+                ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, shown, widgets::font(13.0 * theme::ZOOM), ink);
             }
             ui.add_space(PERCENT_GAP);
             if state.has_recents {

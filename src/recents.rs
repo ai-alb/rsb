@@ -206,6 +206,8 @@ fn hint(ui: &mut egui::Ui, width: f32, colors: &Colors) {
         (" recent books, ", false),
         ("F", true),
         (" fullscreen, ", false),
+        ("Q", true),
+        (" quit, ", false),
         ("Ctrl", true),
         (" + wheel page size.", false),
     ];

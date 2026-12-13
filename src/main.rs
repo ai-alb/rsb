@@ -8,6 +8,7 @@ mod epub;
 mod fonts;
 mod icons;
 mod inline;
+mod left;
 mod marks;
 mod note;
 mod pictures;
@@ -393,6 +394,12 @@ impl eframe::App for App {
         if !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
             self.sidebar.toggle();
         }
+        // Q: saves, then closes the window.
+        if !typing && ui.input(|i| i.key_pressed(egui::Key::Q) && i.modifiers.is_none()) {
+            self.save();
+            self.save_settings();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
             self.toggle_bookmark();
         }
@@ -427,7 +434,8 @@ impl eframe::App for App {
         let colors = theme::colors(TEXT_PCT, BACK_PCT);
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
-        let state = bar::State { title, percent, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
+        let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
         let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);

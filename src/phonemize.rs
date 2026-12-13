@@ -246,7 +246,19 @@ fn resolve(tokens: &mut [Token]) {
 /// Joined letters and full-width letters and digits as plain ones, the part of NFKC that books have (html `normalize`).
 fn plain_letters(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // Two full stops or more in a row are one `…` (the dictionaries keep a run of full stops silent).
+    let mut dots = 0;
     for c in text.chars() {
+        if c == '.' {
+            dots += 1;
+            continue;
+        }
+        match dots {
+            0 => {}
+            1 => out.push('.'),
+            _ => out.push('\u{2026}'),
+        }
+        dots = 0;
         match c {
             '\u{FB00}' => out.push_str("ff"),
             '\u{FB01}' => out.push_str("fi"),
@@ -259,6 +271,11 @@ fn plain_letters(text: &str) -> String {
             }
             _ => out.push(c),
         }
+    }
+    match dots {
+        0 => {}
+        1 => out.push('.'),
+        _ => out.push('\u{2026}'),
     }
     out
 }

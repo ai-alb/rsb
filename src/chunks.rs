@@ -28,6 +28,7 @@ const LEAD: usize = 40;
 const TAIL: usize = 120;
 /// Extra silence the call gets inside, seconds, by the mark that ends the part. The model's own stop at a mark is short.
 /// Placeholder values until the user has listened.
+const ELLIPSIS: f32 = 0.55;
 fn gap(mark: char) -> f32 {
     match mark {
         '.' | '!' | '?' | '\u{2026}' => 0.30,
@@ -36,10 +37,6 @@ fn gap(mark: char) -> f32 {
         ',' => 0.14,
         _ => 0.0,
     }
-}
-/// The last mark of a text, not counting white space and closing quotes or brackets after it.
-fn last_mark(text: &str) -> Option<char> {
-    text.trim_end().trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']).chars().last()
 }
 /// Sentences before a clicked one that are made with it, so that it does not start flat.
 const CONTEXT: usize = 2;
@@ -244,8 +241,6 @@ impl Maker {
                 })
                 .collect();
             let mut timed = Vec::new();
-            // Silence to add: (second in the call, length in seconds).
-            let mut gaps: Vec<(f32, f32)> = Vec::new();
             if !at.is_empty() {
                 for (k, s) in parts.iter().enumerate() {
                     let lo = if k == 0 { 0 } else { ends[k - 1] };
@@ -270,28 +265,13 @@ impl Maker {
                         }
                     }
                     let times = words::times(&ps, lo, &at, &counts, &lens);
-                    let first = timed.len();
                     for (&(a, b), t) in found.iter().zip(times) {
                         timed.push(Timed { block: s.block, from: s.from + a, to: s.from + b, start: (t.0 - offset).clamp(0.0, seconds) });
                     }
-                    // A mark inside the sentence (`,` `;` `:` a dash): a stop before the next word.
-                    for k in 0..(timed.len() - first).saturating_sub(1) {
-                        // A full stop here is an abbreviation (`U.S.`), no stop.
-                        let g = last_mark(&text[found[k].0..found[k + 1].0]).filter(|&c| !matches!(c, '.' | '!' | '?' | '\u{2026}')).map_or(0.0, gap);
-                        if g > 0.0 {
-                            gaps.push((timed[first + k + 1].start, g));
-                        }
-                    }
                 }
             }
-            // The end of each sentence but the last.
-            for (k, s) in parts.iter().enumerate().take(parts.len().saturating_sub(1)) {
-                if let (Some(&m), Some(c)) = (marks.get(k), last_mark(&s.whole[s.from..s.to])) {
-                    if gap(c) > 0.0 {
-                        gaps.push((m, gap(c)));
-                    }
-                }
-            }
+            // Silence to add at the stops of the text: (second in the call, length in seconds). Only when the sound is the whole text.
+            let gaps = if !at.is_empty() && kept == sounds.len() { stops(sounds, &at, offset, seconds) } else { Vec::new() };
             let (samples, marks, timed) = widen(samples, marks, timed, gaps);
             (samples, marks, timed)
         } else {
@@ -394,8 +374,40 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
     (&wave[start..end], start)
 }
 
+/// Where silence goes: in the middle of the model's own stop at each run of marks (`.` `,` `;` `:` `!` `?` `…` a dash), found by the
+/// phonemes, so that no word is cut. A run with `…` gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
+/// is left to the pause after the call. Token `j` of the sounds is token `j + 1` of the call (the pad comes first) and sounds from
+/// `at[j + 1]` to `at[j + 2]`.
+fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32) -> Vec<(f32, f32)> {
+    let mark = |c: char| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\u{2026}' | '\u{2014}' | '\u{2013}');
+    let mut out = Vec::new();
+    let mut j = 0;
+    while j < sounds.len() {
+        if !mark(sounds[j].0) {
+            j += 1;
+            continue;
+        }
+        let mut end = j;
+        while end + 1 < sounds.len() && mark(sounds[end + 1].0) {
+            end += 1;
+        }
+        let last = sounds[end + 1..].iter().all(|s| matches!(s.0, ' ' | '"' | '\'' | '\u{201C}' | '\u{201D}' | '\u{2018}' | '\u{2019}'));
+        if !last {
+            let run = &sounds[j..=end];
+            let length = if run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
+            if let (Some(&from), Some(&to)) = (at.get(j + 1), at.get(end + 2)) {
+                if length > 0.0 {
+                    out.push((((from + to) / 2.0 - offset).clamp(0.0, seconds), length));
+                }
+            }
+        }
+        j = end + 1;
+    }
+    out
+}
+
 /// The sound with silence put in at the given seconds. Marks (ends of sentences) and word starts move with it: a word that starts
-/// at the place of a gap comes after it, a mark at the place stays before it.
+/// at the place of a gap comes after it, a mark after the place moves with it.
 fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps: Vec<(f32, f32)>) -> (Vec<f32>, Vec<f32>, Vec<Timed>) {
     if gaps.is_empty() {
         return (samples, marks, timed);

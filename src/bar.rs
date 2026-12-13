@@ -7,7 +7,7 @@ use crate::theme::{self, Colors};
 use crate::widgets;
 
 /// Bar height in points: the button plus 6 px of padding above and below (zoomed), and the line.
-const HEIGHT: f32 = 56.0;
+pub const HEIGHT: f32 = 56.0;
 /// Room for the time left and the percent ("99 min · 100%"), and the space after it.
 const PERCENT_WIDTH: f32 = 9.0 * 13.0 * theme::ZOOM;
 const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
@@ -68,8 +68,18 @@ pub struct Out {
     pub search: Option<egui::Rect>,
 }
 
-pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Out {
+/// `gone`: how much of the bar has slid up out of the window, 0 (all in view) to 1 (all gone). The book starts under
+/// the part still in view (html: the bar is fixed over the book and slides with `translateY`).
+pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, gone: f32) -> Out {
     let mut out = Out::default();
+    let hidden = HEIGHT * gone.clamp(0.0, 1.0);
+    let full = ui.available_rect_before_wrap();
+    if hidden < HEIGHT {
+        egui::Panel::top("bar space").exact_size(HEIGHT - hidden).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |_| {});
+    }
+    let slid = egui::Rect::from_min_max(egui::pos2(full.left(), full.top() - hidden), full.right_bottom());
+    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(slid));
+    let ui = &mut bar;
     let frame = egui::Frame::new().fill(colors.ui).inner_margin(egui::Margin::symmetric(14, 7));
     let panel = egui::Panel::top("bar").exact_size(HEIGHT).frame(frame).show(ui, |ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -132,6 +142,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             }
         });
     });
-    out.bottom = panel.response.rect.bottom();
+    // The panels under the bar stay where they are when the bar slides away (html `--bh`).
+    out.bottom = panel.response.rect.bottom() + hidden;
     out
 }

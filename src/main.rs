@@ -51,6 +51,10 @@ const SETTLE: u8 = 2;
 /// How long the bookmark button shows its result.
 const FLASH: Duration = Duration::from_millis(500);
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
+/// The bar slides in .22 s (html `#bar` transition). It hides after a scroll down of more than 4 px within 800 ms of
+/// input, shows again at the top of the book (40 px) and when the pointer moves within 36 px of the top.
+const BAR_SLIDE: f32 = 0.22;
+const BAR_INPUT: Duration = Duration::from_millis(800);
 /// Shortest time between frames that only follow the moving mouse (about 30 a second).
 const MOVE_FRAME: Duration = Duration::from_millis(33);
 /// The reading position is written at most this often (and on exit).
@@ -70,6 +74,14 @@ struct App {
     size: f32,
     /// Last zoom step; the percentage is shown for `ZOOM_SHOWN` after it.
     zoom_shown: Option<Instant>,
+    /// The top bar slides away while reading (html `showBar`): wanted, how far it has slid (0 in view, 1 gone), the
+    /// eased value of last frame, the last wheel / key / click, and the book's scroll offset and its move this frame.
+    bar_hidden: bool,
+    bar_gone: f32,
+    bar_eased: f32,
+    bar_input: Option<Instant>,
+    bar_y: f32,
+    bar_moved: f32,
     /// First block on screen.
     top: usize,
     /// Block to bring back to the top after a re-layout.
@@ -518,7 +530,17 @@ impl eframe::App for App {
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
         let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, has_recents: !self.recents.list.is_empty(), flash };
-        let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
+        // Slide the bar: the book gives or takes the room, and keeps its text where it is.
+        let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
+        let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
+        self.bar_gone = if aim > self.bar_gone { (self.bar_gone + step).min(aim) } else { (self.bar_gone - step).max(aim) };
+        if (self.bar_gone - aim).abs() > f32::EPSILON {
+            ui.ctx().request_repaint();
+        }
+        let eased = self.bar_gone * self.bar_gone * (3.0 - 2.0 * self.bar_gone);
+        let room = (self.bar_eased - eased) * bar::HEIGHT;
+        self.bar_eased = eased;
+        let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state, eased)).unwrap_or_default();
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);
         let changed = self.display.show(ui.ctx(), top_bar.bottom, &mut self.size, &mut self.sidebar.width, &colors);
@@ -579,11 +601,17 @@ impl eframe::App for App {
             let mut area = egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).scroll_source(source);
             // Blocks just above the view get their real height before they scroll in.
             let mut moved = None;
+            let mut shifted = room;
             if self.restore.is_none() && self.settle.is_none() && self.width > 0.0 {
                 let by = view::premeasure(ui.ctx(), book, &mut self.heights, self.top, self.size.round(), self.width);
                 if by != 0.0 {
                     moved = Some(self.glide.shift(by));
+                    shifted += by;
                 }
+            }
+            // The room above the book changed with the bar: the offset moves with it, so the text stays.
+            if room != 0.0 {
+                moved = Some(self.glide.shift(room));
             }
             if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
@@ -620,6 +648,10 @@ impl eframe::App for App {
                 });
             });
             self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
+            // How far the reader scrolled this frame, not counting the shifts above.
+            let y = out.state.clamped_offset().y;
+            self.bar_moved = y - self.bar_y - shifted;
+            self.bar_y = y;
             let colors = theme::now();
             self.note.update(ui.ctx(), book, hits.call, out.state.clamped_offset().y, self.size.round(), look::line(), &colors);
             // Zoom percentage, top right, left of the scroll bar.
@@ -659,6 +691,30 @@ impl eframe::App for App {
         if let Some(action) = picked {
             let ctx = ui.ctx().clone();
             self.recents_action(&ctx, action);
+        }
+        // Bar autohide (html 2258-2269). A scroll down after input hides it, a scroll up, the top of the book or the
+        // pointer near the top shows it. Not while the pointer is on the bar or the display settings are open.
+        let (input, pointer, moving) = ui.input(|i| {
+            let input = i.events.iter().any(|e| {
+                matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Key { pressed: true, .. } | egui::Event::Touch { .. } | egui::Event::PointerButton { pressed: true, .. })
+            });
+            (input, i.pointer.hover_pos(), i.pointer.delta() != egui::Vec2::ZERO)
+        });
+        if input {
+            self.bar_input = Some(Instant::now());
+        }
+        let on_bar = pointer.is_some_and(|p| p.y < top_bar.bottom);
+        if self.book.is_none() || self.bar_y < 40.0 {
+            self.bar_hidden = false;
+        } else if self.bar_input.is_some_and(|at| at.elapsed() < BAR_INPUT) && self.bar_moved.abs() > 4.0 {
+            if self.bar_moved < 0.0 {
+                self.bar_hidden = false;
+            } else if !self.display.open && !on_bar {
+                self.bar_hidden = true;
+            }
+        }
+        if moving && pointer.is_some_and(|p| p.y < 36.0) {
+            self.bar_hidden = false;
         }
         match pressed {
             // A click on the button while the panel is only peeking keeps it open.

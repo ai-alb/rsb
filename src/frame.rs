@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{bar, define, fonts, keys, left, library, look, prefs, scroll, theme, view, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
+use crate::{bar, define, fonts, keys, left, library, look, prefs, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
@@ -238,6 +238,9 @@ impl eframe::App for App {
             if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
+            // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.
+            let read = self.reading.as_ref().map(|f| (f.block, f.from..f.to)).or_else(|| self.read_at.clone());
+            let (mut spot, mut restoring) = (None, false);
             let out = area.show(ui, |ui| {
                 // Page zoom: the column grows and shrinks with the text, never wider than the window.
                 let body = self.size.round();
@@ -268,7 +271,9 @@ impl eframe::App for App {
                         ui.set_width(width);
                         self.glide.column(ui.cursor().left(), width);
                         ui.spacing_mut().item_spacing.y = body * look::paragraph();
-                        let (first, into) = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, hold, mark, &mut hits);
+                        restoring = restore.is_some();
+                        let (first, into, found) = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, hold, mark, read, &mut hits);
+                        spot = found;
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -278,6 +283,9 @@ impl eframe::App for App {
                 });
             });
             self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
+            if !restoring && self.settle.is_none() {
+                voice::place(&mut self.reading, &mut self.read_seen, spot, out.inner_rect, out.state.clamped_offset().y, self.top, &mut self.glide);
+            }
             // How far the reader scrolled this frame, not counting the shifts above.
             let y = out.state.clamped_offset().y;
             self.bar_moved = y - self.bar_y - shifted;
@@ -370,10 +378,25 @@ impl eframe::App for App {
         if self.voice.busy() && self.voice.book != self.path {
             self.voice.stop();
         }
-        if let Some(block) = self.voice.controls(ui.ctx()) {
+        if !self.voice.busy() {
+            self.reading = None;
+            self.read_at = None;
+        }
+        if let Some(reading) = self.voice.controls(ui.ctx()) {
             if !self.on_shelf() {
-                self.jump(ui.ctx(), block);
+                // First sentence, or one after Previous / Next: always. Else only while the last one is still on screen.
+                let follow = reading.first || self.read_seen;
+                self.read_at = Some((reading.block, reading.from..reading.to));
+                self.reading = follow.then_some(reading);
+                ui.ctx().request_repaint();
             }
+        }
+        let far = self.reading.as_mut().filter(|f| f.far && !f.jumped).map(|f| {
+            f.jumped = true;
+            f.block
+        });
+        if let Some(block) = far {
+            self.jump(ui.ctx(), block);
         }
         if let Some(e) = self.voice.poll() {
             self.message = Some((e, Instant::now()));

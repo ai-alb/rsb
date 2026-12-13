@@ -134,6 +134,11 @@ struct App {
     prefs: prefs::Prefs,
     /// Read aloud.
     voice: voice::Voice,
+    /// The sentence the view has still to bring into place (read aloud).
+    reading: Option<voice::Reading>,
+    /// The sentence being read, and whether it was on screen last frame: the view follows only while it is.
+    read_at: Option<(usize, std::ops::Range<usize>)>,
+    read_seen: bool,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
     /// Hand-made settings as last written.

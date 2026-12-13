@@ -72,9 +72,10 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 }
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
-/// Returns the first block on screen and how far its top is above the window's top.
+/// Returns the first block on screen, how far its top is above the window's top, and the top and bottom on screen of the
+/// sentence `read` (block, bytes of its text) when that block is laid out.
 /// `hold`: bring the `restore` block back that far above the top, not to the top.
-pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32) {
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, read: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32, Option<(f32, f32)>) {
     let colors = theme::now();
     // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
     let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
@@ -89,6 +90,7 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
     // egui puts a target aligned to the top one item spacing below it.
     let held = egui::vec2(0.0, hold.map_or(0.0, |h| h + spacing));
     let mut into = 0.0;
+    let mut spot = None;
     let origin = ui.cursor().top();
     let left = ui.cursor().left();
     // Extra height a chapter start adds: two spaces and the line.
@@ -167,7 +169,7 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
                 }
                 None => ui.allocate_space(egui::vec2(width, guess)).1,
             }
-        } else if !visible && *height > 0.0 {
+        } else if !visible && *height > 0.0 && read.as_ref().is_none_or(|(b, _)| *b != i) {
             // Height known and not on screen: nothing to lay out or paint.
             ui.allocate_space(egui::vec2(width, *height)).1
         } else {
@@ -201,6 +203,15 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
                 egui::Align::RIGHT => rect.right_top(),
             };
             *height = rect.height();
+            // Where the sentence being read is: the rows from its first to its last character.
+            if let Some((_, range)) = read.as_ref().filter(|(b, _)| *b == i) {
+                if let (Some(a), Some(z)) = (block.text.get(..range.start), block.text.get(..range.end)) {
+                    let (a, z) = (lead + a.chars().count(), lead + z.chars().count());
+                    let top = galley.pos_from_cursor(egui::text::CCursor::new(a)).min.y;
+                    let bottom = galley.pos_from_cursor(egui::text::CCursor::new(z)).max.y;
+                    spot = Some((pos.y + top, pos.y + bottom));
+                }
+            }
             if ui.is_rect_visible(rect) {
                 egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
                 if block.spans.iter().any(|s| s.link.is_some()) {
@@ -247,5 +258,5 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
     if textures.len() > TEXTURE_KEEP {
         textures.retain(|n, _| used.contains(n));
     }
-    (first.unwrap_or(lo), into)
+    (first.unwrap_or(lo), into, spot)
 }

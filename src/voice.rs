@@ -14,7 +14,10 @@ use ort::value::Tensor;
 
 use crate::db::Db;
 use crate::g2p::{self, Json};
+use crate::scroll::Glide;
 
+/// Read aloud keeps the sentence this far down the view, as a share of its height (html `ttsScrollTo`: a quarter).
+const READ_LINE: f32 = 0.25;
 /// Samples per second of the model's audio.
 const RATE: usize = 24_000;
 /// Position of `bf_isabella` in the voice list of the model's `config.json`.
@@ -24,14 +27,31 @@ pub const FILES: [&str; 5] = ["onnxruntime.dll", "paradee.onnx", "config.json", 
 /// ONNX Runtime allows one environment per process: it is made once and kept.
 static ENV: OnceLock<Environment> = OnceLock::new();
 
-/// What the controls tell the reading thread, and the block it is reading.
+/// What the controls tell the reading thread, and the sentence it is reading.
 #[derive(Default)]
 struct Control {
     stop: AtomicBool,
     paused: AtomicBool,
     /// Sentences to move by; 0: none.
     skip: AtomicIsize,
+    /// The sentence being read: its block, its bytes in the block text, and whether the view may jump to it (the first
+    /// one, or the one after Previous / Next).
     block: AtomicUsize,
+    from: AtomicUsize,
+    to: AtomicUsize,
+    first: AtomicBool,
+    /// Sentences announced so far.
+    count: AtomicUsize,
+}
+
+/// A sentence the voice has begun. The view follows it (html `ttsScrollTo`). `far` and `jumped` are the view's own notes.
+pub struct Reading {
+    pub block: usize,
+    pub from: usize,
+    pub to: usize,
+    pub first: bool,
+    pub far: bool,
+    pub jumped: bool,
 }
 
 #[derive(Default)]
@@ -42,7 +62,8 @@ pub struct Voice {
     control: Arc<Control>,
     /// The book being read.
     pub book: Option<String>,
-    followed: usize,
+    /// Sentences already handed out by `controls`.
+    seen: usize,
 }
 
 impl Voice {
@@ -66,8 +87,8 @@ impl Voice {
     /// Reads `blocks` (block number, text) on its own thread, sentence after sentence.
     pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>) {
         self.stop();
-        self.followed = blocks.first().map_or(0, |b| b.0);
-        self.control = Arc::new(Control { block: AtomicUsize::new(self.followed), ..Control::default() });
+        self.seen = 0;
+        self.control = Arc::new(Control::default());
         let (send, receive) = mpsc::channel();
         let (ctx, folder, control) = (ctx.clone(), self.folder(), self.control.clone());
         std::thread::spawn(move || {
@@ -77,8 +98,8 @@ impl Voice {
         self.job = Some(receive);
     }
 
-    /// The control strip, while reading. Returns the block to scroll to when the voice has reached a new one.
-    pub fn controls(&mut self, ctx: &egui::Context) -> Option<usize> {
+    /// The control strip, while reading. Returns the sentence when the voice has reached a new one.
+    pub fn controls(&mut self, ctx: &egui::Context) -> Option<Reading> {
         if !self.busy() {
             return None;
         }
@@ -104,8 +125,20 @@ impl Voice {
             self.stop();
             return None;
         }
-        let block = self.control.block.load(Ordering::Relaxed);
-        (std::mem::replace(&mut self.followed, block) != block).then_some(block)
+        let count = self.control.count.load(Ordering::Acquire);
+        if count == self.seen {
+            return None;
+        }
+        self.seen = count;
+        let c = &self.control;
+        Some(Reading {
+            block: c.block.load(Ordering::Relaxed),
+            from: c.from.load(Ordering::Relaxed),
+            to: c.to.load(Ordering::Relaxed),
+            first: c.first.load(Ordering::Relaxed),
+            far: false,
+            jumped: false,
+        })
     }
 
     /// The error of a finished reading, once.
@@ -117,6 +150,36 @@ impl Voice {
         };
         self.job = None;
         done.err().map(|e| format!("Read aloud: {e}"))
+    }
+}
+
+/// Read aloud, html `ttsScrollTo`: brings the sentence in `reading` into place. `spot`: its top and bottom on screen, if its
+/// block is laid out. It is kept a quarter of the way down the view. Text above that line is left alone, and so is a sentence the
+/// reader scrolled away from (`seen`: the last one was on screen). `offset`: the view's scroll offset, `top`: first block on screen.
+pub fn place(reading: &mut Option<Reading>, seen: &mut bool, spot: Option<(f32, f32)>, view: egui::Rect, offset: f32, top: usize, glide: &mut Glide) {
+    let shown = spot.filter(|(a, b)| *b > view.top() && *a < view.bottom());
+    let Some((block, first)) = reading.as_ref().map(|r| (r.block, r.first)) else {
+        *seen = shown.is_some();
+        return;
+    };
+    match spot {
+        Some((a, b)) => {
+            let line = view.top() + view.height() * READ_LINE;
+            // The first sentence, or one after Previous / Next, only comes into view if it is not.
+            let stay = if first { shown.is_some() } else { a <= line + 6.0 && b <= view.bottom() - 8.0 };
+            if !stay {
+                glide.to(offset + a - line);
+            }
+            *reading = None;
+        }
+        // Far above the view: the reader went past it.
+        None if block < top => *reading = None,
+        // Far below: it is brought to the top first, next frame.
+        None => {
+            if let Some(r) = reading.as_mut() {
+                r.far = true;
+            }
+        }
     }
 }
 
@@ -155,21 +218,35 @@ fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx:
     let env = environment(&dll)?;
     let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
     let mut session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
-    let list: Vec<(usize, &str)> = blocks.iter().flat_map(|(n, text)| sentences(text).into_iter().map(move |s| (*n, s))).collect();
+    // Each sentence with its place in the block text, in bytes.
+    let list: Vec<(usize, &str, usize)> = blocks
+        .iter()
+        .flat_map(|(n, text)| {
+            let base = text.as_ptr() as usize;
+            sentences(text).into_iter().map(move |s| (*n, s, s.as_ptr() as usize - base))
+        })
+        .collect();
     let stopped = || control.stop.load(Ordering::Relaxed);
     let mut at = 0;
-    while let Some(&(block, text)) = list.get(at) {
+    let mut first = true;
+    while let Some(&(block, text, offset)) = list.get(at) {
         if stopped() {
             break;
         }
-        control.block.store(block, Ordering::Relaxed);
-        ctx.request_repaint();
         let ids = g2p::ids(text, &words, &vocab);
         if ids.len() > 2 {
             let wave = synthesize(&mut session, ids)?;
             let sound = wav(trim(&wave));
             // Two bytes per sample after the 44 byte header.
             let length = Duration::from_millis(((sound.len() - 44) / 2 * 1000 / RATE) as u64 + 250);
+            // The view follows when the sound starts, not while it is made.
+            control.block.store(block, Ordering::Relaxed);
+            control.from.store(offset, Ordering::Relaxed);
+            control.to.store(offset + text.len(), Ordering::Relaxed);
+            control.first.store(first, Ordering::Relaxed);
+            control.count.fetch_add(1, Ordering::Release);
+            ctx.request_repaint();
+            first = false;
             let mut began: Option<Instant> = None;
             while !stopped() && control.skip.load(Ordering::Relaxed) == 0 {
                 if control.paused.load(Ordering::Relaxed) {
@@ -192,7 +269,10 @@ fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx:
         }
         at = match control.skip.swap(0, Ordering::Relaxed) {
             0 => at + 1,
-            by => at.saturating_add_signed(by),
+            by => {
+                first = true;
+                at.saturating_add_signed(by)
+            }
         };
     }
     Ok(())

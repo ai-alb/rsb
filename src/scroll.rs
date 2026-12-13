@@ -60,6 +60,15 @@ impl Glide {
         self.active = false;
     }
 
+    /// Glides to `offset` as the wheel does (read aloud follows the voice with it). A glide that runs is re-aimed.
+    pub fn to(&mut self, offset: f32) {
+        if !self.active {
+            self.active = true;
+            self.pos = self.offset;
+        }
+        self.target = offset.clamp(0.0, self.max);
+    }
+
     /// Call before the scroll area. Returns the offset to set, if gliding. `held`: the wheel belongs to something else
     /// (the footnote preview), so it does not move the book.
     pub fn step(&mut self, ctx: &egui::Context, held: bool) -> Option<f32> {

@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Stroke, StrokeKind};
 
 use crate::db::{Db, Recent};
 use crate::icons::Icons;
+use crate::keys::{self, Action as KeyAction};
 use crate::recents::{self, Action, Covers, Panel};
 use crate::theme::{self, Colors};
 use crate::widgets;
@@ -35,8 +36,6 @@ const KEY_H: f32 = 12.0 * theme::ZOOM * 1.35 + 6.0;
 const KEY_PAD: f32 = 6.0 * theme::ZOOM;
 const ITEM_GAP: f32 = 16.0;
 const LINE_GAP: f32 = 6.0;
-/// Keys the app has, in a book (the key and what it does).
-const KEYS: [(&str, &str); 7] = [("T", "Contents"), ("M", "Bookmark"), ("B", "Back"), ("O", "Recent books"), ("F", "Fullscreen"), ("Q", "Quit"), ("Ctrl + wheel", "Page size")];
 /// Width of the settings popup.
 const POPUP: f32 = 340.0;
 const POPUP_PAD: f32 = 14.0;
@@ -65,7 +64,7 @@ fn line_height(size: f32) -> f32 {
 }
 
 /// Text on its own lines, wrapped to `width`, cut after `rows`.
-fn put(ui: &mut egui::Ui, text: &str, font: egui::FontId, width: f32, rows: usize, ink: Color32) {
+pub fn put(ui: &mut egui::Ui, text: &str, font: egui::FontId, width: f32, rows: usize, ink: Color32) {
     let galley = widgets::text(ui, text, font, width, rows);
     let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
     ui.painter().galley(rect.min, galley, ink);
@@ -258,6 +257,16 @@ fn rows(list: &[Recent], covers: &mut Covers, scale: f32, ui: &mut egui::Ui, ico
     action
 }
 
+/// The keys the app has now (as the user set them), and what they do.
+fn key_help() -> Vec<(String, &'static str)> {
+    let mut list: Vec<(String, &'static str)> = [KeyAction::Contents, KeyAction::Bookmark, KeyAction::Search, KeyAction::Back, KeyAction::Recents, KeyAction::Fullscreen, KeyAction::Quit, KeyAction::Settings]
+        .into_iter()
+        .map(|a: KeyAction| (keys::text(keys::get(a)), a.label()))
+        .collect();
+    list.push(("Ctrl + wheel".to_owned(), "Page size"));
+    list
+}
+
 /// One key of the help: the key and what it does.
 struct Chip {
     key: Arc<egui::Galley>,
@@ -270,8 +279,8 @@ fn chips(ui: &egui::Ui, width: f32) -> (Vec<Vec<Chip>>, f32) {
     let size = 12.0 * theme::ZOOM;
     let mut lines: Vec<Vec<Chip>> = vec![Vec::new()];
     let mut used = 0.0;
-    for (key, label) in KEYS {
-        let key = widgets::text(ui, key, widgets::bold(size), width, 1);
+    for (key, label) in key_help() {
+        let key = widgets::text(ui, &key, widgets::bold(size), width, 1);
         let label = widgets::text(ui, label, widgets::font(size), width, 1);
         let wide = key.size().x + 2.0 * KEY_PAD + 5.0 + label.size().x;
         if used > 0.0 && used + ITEM_GAP + wide > width {
@@ -359,46 +368,13 @@ fn settings(panel: &mut Panel, ui: &egui::Ui, colors: &Colors, gear: egui::Rect)
         .inner_margin(egui::Margin::same(POPUP_PAD as i8))
         .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) });
     let wide = POPUP - 2.0 * POPUP_PAD;
-    let area = egui::Area::new(egui::Id::new("library settings")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(egui::Id::unique("library settings")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
         frame.show(ui, |ui| {
             ui.set_width(wide);
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            let small = widgets::font(12.0 * theme::ZOOM);
-            let muted = colors.fg.gamma_multiply(0.65);
-            let pad = egui::vec2(10.0, 7.0) * theme::ZOOM;
-            let radius = 8.0 * theme::ZOOM;
             put(ui, "Library settings", widgets::bold(14.0 * theme::ZOOM), wide, 1, colors.fg);
             ui.add_space(12.0);
-            put(ui, "Data folder: books, reading positions, bookmarks, covers, settings.", small.clone(), wide, 2, muted);
-            ui.add_space(4.0);
-            put(ui, &Db::folder().to_string_lossy(), small.clone(), wide, 3, colors.fg.gamma_multiply(0.9));
-            ui.add_space(8.0);
-            if widgets::button(ui, "Open data folder", small.clone(), pad, radius, Some(wide), Color32::TRANSPARENT, colors.border, colors.fg).clicked() {
-                action = Some(Action::OpenFolder);
-            }
-            ui.add_space(12.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(wide, 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 0.0, colors.sep);
-            ui.add_space(12.0);
-            for (mark, label, again, note) in [
-                (1, "Delete cover cache", "Press again to delete the covers", "Covers are made again when a book is opened."),
-                (2, "Reset all settings", "Press again to reset all settings", "Text size, display, panel width and library view go back to their defaults. Books and positions stay."),
-            ] {
-                let armed = panel.armed == mark;
-                let edge = if armed { theme::RED } else { colors.border };
-                let text = if armed { again } else { label };
-                if widgets::danger(ui, text, small.clone(), pad, radius, Some(wide), Color32::TRANSPARENT, edge, colors.fg).clicked() {
-                    if armed {
-                        action = Some(if mark == 1 { Action::ClearCovers } else { Action::ResetSettings });
-                        panel.armed = 0;
-                    } else {
-                        panel.armed = mark;
-                    }
-                }
-                ui.add_space(4.0);
-                put(ui, note, widgets::font(11.0 * theme::ZOOM), wide, 3, muted);
-                ui.add_space(12.0);
-            }
+            action = settings_rows(ui, &mut panel.armed, colors, wide);
         });
     });
     // A press outside the popup closes it; the Settings button toggles it.
@@ -406,6 +382,48 @@ fn settings(panel: &mut Panel, ui: &egui::Ui, colors: &Colors, gear: egui::Rect)
     if pressed.is_some_and(|p| !area.response.rect.contains(p) && !gear.contains(p)) {
         panel.settings_open = false;
         panel.armed = 0;
+    }
+    action
+}
+
+/// The rows of the library settings, in the popup and in the settings window: the data folder, the cover cache, the
+/// reset. `armed`: the button that waits for its second press (1 covers, 2 reset; the settings window uses 3 for its
+/// key reset), one at a time.
+pub fn settings_rows(ui: &mut egui::Ui, armed: &mut u8, colors: &Colors, wide: f32) -> Option<Action> {
+    let mut action = None;
+    let small = widgets::font(12.0 * theme::ZOOM);
+    let muted = colors.fg.gamma_multiply(0.65);
+    let pad = egui::vec2(10.0, 7.0) * theme::ZOOM;
+    let radius = 8.0 * theme::ZOOM;
+    put(ui, "Data folder: books, reading positions, bookmarks, covers, settings.", small.clone(), wide, 2, muted);
+    ui.add_space(4.0);
+    put(ui, &Db::folder().to_string_lossy(), small.clone(), wide, 3, colors.fg.gamma_multiply(0.9));
+    ui.add_space(8.0);
+    if widgets::button(ui, "Open data folder", small.clone(), pad, radius, Some(wide), Color32::TRANSPARENT, colors.border, colors.fg).clicked() {
+        action = Some(Action::OpenFolder);
+    }
+    ui.add_space(12.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(wide, 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, colors.sep);
+    ui.add_space(12.0);
+    for (mark, label, again, note) in [
+        (1, "Delete cover cache", "Press again to delete the covers", "Covers are made again when a book is opened."),
+        (2, "Reset all settings", "Press again to reset all settings", "Text size, display, panel width and library view go back to their defaults. Books, positions and keys stay."),
+    ] {
+        let waiting = *armed == mark;
+        let edge = if waiting { theme::RED } else { colors.border };
+        let text = if waiting { again } else { label };
+        if widgets::danger(ui, text, small.clone(), pad, radius, Some(wide), Color32::TRANSPARENT, edge, colors.fg).clicked() {
+            if waiting {
+                action = Some(if mark == 1 { Action::ClearCovers } else { Action::ResetSettings });
+                *armed = 0;
+            } else {
+                *armed = mark;
+            }
+        }
+        ui.add_space(4.0);
+        put(ui, note, widgets::font(11.0 * theme::ZOOM), wide, 3, muted);
+        ui.add_space(12.0);
     }
     action
 }

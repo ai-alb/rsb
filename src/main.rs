@@ -9,12 +9,14 @@ mod epub;
 mod fonts;
 mod icons;
 mod inline;
+mod keys;
 mod left;
 mod library;
 mod look;
 mod marks;
 mod note;
 mod pictures;
+mod prefs;
 mod recents;
 mod scroll;
 mod search;
@@ -117,6 +119,8 @@ struct App {
     search: search::Search,
     /// Display settings panel.
     display: display::Display,
+    /// The settings window: shortcuts and library settings.
+    prefs: prefs::Prefs,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
     /// Hand-made settings as last written.
@@ -510,36 +514,40 @@ impl eframe::App for App {
                 self.glide.stop();
             }
         }
-        // Letter keys are shortcuts only while no text box has the keyboard (the contents filter).
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        // O: the recent books over the open book. T: the contents panel.
-        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
+        // Keys are shortcuts only while no text box has the keyboard (the contents filter) and no key is being chosen in
+        // the settings window. Which key does what is `keys.rs` (the user changes them).
+        let typing = ui.ctx().egui_wants_keyboard_input() || self.prefs.capturing();
+        let key = |action: keys::Action| !typing && ui.input(|i| keys::pressed(i, action));
+        let (k_contents, k_bookmark, k_search, k_next, k_prev) = (key(keys::Action::Contents), key(keys::Action::Bookmark), key(keys::Action::Search), key(keys::Action::NextHit), key(keys::Action::PrevHit));
+        let (k_back, k_recents, k_full, k_quit, k_settings) = (key(keys::Action::Back), key(keys::Action::Recents), key(keys::Action::Fullscreen), key(keys::Action::Quit), key(keys::Action::Settings));
+        // Recent books over the open book, the contents panel.
+        if !self.on_shelf() && k_recents {
             self.toggle_recents();
         }
-        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
+        if !self.on_shelf() && k_contents {
             self.sidebar.toggle();
         }
-        // Q: saves, then closes the window.
-        if !typing && ui.input(|i| i.key_pressed(egui::Key::Q) && i.modifiers.is_none()) {
+        // Quit: saves, then closes the window.
+        if k_quit {
             self.save();
             self.save_settings();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        // /: search. N / Shift+N: next / previous hit while the panel is open.
-        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.command && !i.modifiers.alt) {
+        if k_settings {
+            self.prefs.toggle();
+        }
+        // Search: opens the panel. Next hit / previous hit while the panel is open.
+        if !self.on_shelf() && k_search {
             self.search.open_panel_if(self.book.is_some());
             if self.search.open {
                 self.display.open = false;
             }
         }
         let mut found = None;
-        if !typing && self.search.open {
-            let (n, shift) = ui.input(|i| (i.key_pressed(egui::Key::N) && !i.modifiers.command && !i.modifiers.alt, i.modifiers.shift));
-            if n {
-                found = self.search.next(if shift { -1 } else { 1 }, self.top);
-            }
+        if self.search.open && (k_next || k_prev) {
+            found = self.search.next(if k_prev { -1 } else { 1 }, self.top);
         }
-        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
+        if !self.on_shelf() && k_bookmark {
             let ctx = ui.ctx().clone();
             self.toggle_bookmark(&ctx);
         }
@@ -562,17 +570,19 @@ impl eframe::App for App {
             Some(_) => ui.ctx().request_repaint(),
             None => self.flash = None,
         }
-        // Back: B or Alt + Left, to where the last link was clicked.
-        let back = ui.input(|i| (i.key_pressed(egui::Key::B) && !typing) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
+        // Back: its key or Alt + Left, to where the last link was clicked.
+        let back = k_back || ui.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft));
         if back && !self.on_shelf() {
             if let Some(block) = self.history.pop() {
                 let ctx = ui.ctx().clone();
                 self.jump(&ctx, block);
             }
         }
-        // Fullscreen: F toggles, Esc leaves it.
-        let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none() && !typing, i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
-        if key_esc && self.library {
+        // Fullscreen: its key toggles, Esc leaves it.
+        let (key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
+        if key_esc && self.prefs.escape() {
+            // Esc ended the choice of a key, or closed the settings window.
+        } else if key_esc && self.library {
             self.library = false;
         } else if key_esc && self.show_recents {
             self.show_recents = false;
@@ -585,7 +595,7 @@ impl eframe::App for App {
         } else if key_esc && self.note.is_open() {
             // Esc closes the footnote preview first.
             self.note.dismiss();
-        } else if key_f || (key_esc && full) {
+        } else if k_full || (key_esc && full) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
         let shelf = self.on_shelf();
@@ -600,7 +610,7 @@ impl eframe::App for App {
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -655,6 +665,13 @@ impl eframe::App for App {
                 self.search.close();
             }
         }
+        // A press outside the settings window closes it; the gear button toggles it.
+        if self.prefs.open {
+            let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+            if at.is_some_and(|p| !self.prefs.contains(p) && !top_bar.settings.is_some_and(|r| r.contains(p))) {
+                self.prefs.close();
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
@@ -688,7 +705,7 @@ impl eframe::App for App {
             if room != 0.0 {
                 moved = Some(self.glide.shift(room));
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -763,6 +780,12 @@ impl eframe::App for App {
         if !self.show_recents {
             self.recents.popup_rect = None;
         }
+        // The settings window lies over everything, the library too.
+        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), icons, &colors)) {
+            Some(prefs::Request::Keys) => self.save_keys(),
+            Some(prefs::Request::Library(action)) => picked = Some(action),
+            None => {}
+        }
         if let Some(action) = picked {
             let ctx = ui.ctx().clone();
             self.recents_action(&ctx, action);
@@ -824,6 +847,7 @@ impl eframe::App for App {
                 self.search.close();
                 self.display.open = !self.display.open;
             }
+            Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}
         }
         if let Some(action) = found {

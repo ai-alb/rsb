@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::{library, look, App, SAVE_EVERY, SIZE_RANGE};
+use crate::{keys, library, look, App, SAVE_EVERY, SIZE_RANGE};
 
 const SIZE: &str = "size";
 const PANEL_WIDTH: &str = "panel_width";
@@ -48,7 +48,17 @@ impl App {
                 self.recents.scale = v.clamp(*library::SCALE.start(), *library::SCALE.end());
             }
         }
+        keys::load(|key| db.setting(key).ok().flatten());
         self.stored.values = self.snapshot();
+    }
+
+    /// Writes every key binding (the user changed one, or reset them).
+    pub fn save_keys(&mut self) {
+        let Some(db) = &self.db else { return };
+        let done = keys::ALL.iter().try_for_each(|a| db.set_setting(a.db_key(), &keys::encode(keys::get(*a))));
+        if let Err(e) = done {
+            self.message = Some((format!("Cannot save the keys: {e}"), Instant::now()));
+        }
     }
 
     fn snapshot(&self) -> Values {

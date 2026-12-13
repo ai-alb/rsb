@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use crate::icons::{self, Icons};
+use crate::keys::{self, Action};
 use crate::look;
 use crate::theme::{self, Colors};
 use crate::widgets;
@@ -31,6 +32,7 @@ pub enum Press {
     Search,
     Display,
     Theme,
+    Settings,
 }
 
 /// What the bookmark button shows for a moment after a press.
@@ -51,6 +53,7 @@ pub struct State<'a> {
     pub recents_open: bool,
     pub search_open: bool,
     pub display_open: bool,
+    pub settings_open: bool,
     /// Index of the current theme (`look::THEMES`).
     pub theme: usize,
     pub has_recents: bool,
@@ -73,12 +76,16 @@ pub struct Out {
     pub display: Option<egui::Rect>,
     /// Where the search button is.
     pub search: Option<egui::Rect>,
+    /// Where the settings button is.
+    pub settings: Option<egui::Rect>,
 }
 
 /// `gone`: how much of the bar has slid up out of the window, 0 (all in view) to 1 (all gone). The book starts under
 /// the part still in view (html: the bar is fixed over the book and slides with `translateY`).
 pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, gone: f32) -> Out {
     let mut out = Out::default();
+    // Tooltips name the key the user has set.
+    let tip = |what: &str, action: Action| format!("{what} ({})", keys::text(keys::get(action)));
     let hidden = HEIGHT * gone.clamp(0.0, 1.0);
     let full = ui.available_rect_before_wrap();
     if hidden < HEIGHT {
@@ -91,7 +98,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
     let panel = egui::Panel::top("bar").exact_size(HEIGHT).frame(frame).show(ui, |ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            let response = icons::button(ui, &icons.toc, "Contents (T)", state.contents_open, None, colors);
+            let response = icons::button(ui, &icons.toc, &tip("Contents", Action::Contents), state.contents_open, None, colors);
             out.contents = Some(response.rect);
             if response.clicked() {
                 out.press = Some(Press::Contents);
@@ -102,7 +109,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 Some(Flash::Failed) => (&icons.err, Some(theme::RED)),
                 None => (&icons.bookmark, None),
             };
-            if icons::button(ui, icon, "Bookmark here, press again to remove (M)", false, ink, colors).clicked() {
+            if icons::button(ui, icon, &tip("Bookmark here, press again to remove", Action::Bookmark), false, ink, colors).clicked() {
                 out.press = Some(Press::Bookmark);
             }
             if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {
@@ -111,8 +118,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             if icons::button(ui, &icons.library, "Library", false, None, colors).clicked() {
                 out.press = Some(Press::Library);
             }
-            // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`).
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
+            let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + icons::BOX + GAP;
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -141,7 +149,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 out.press = Some(Press::Theme);
             }
             ui.add_space(SEARCH_MARGIN);
-            let search = icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors);
+            let search = icons::button(ui, &icons.find, &tip("Search in book", Action::Search), state.search_open, None, colors);
             out.search = Some(search.rect);
             let x = search.rect.left() - HAIRLINE;
             ui.painter().vline(x, egui::Rangef::new(search.rect.top() + HAIRLINE, search.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
@@ -154,11 +162,17 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 out.press = Some(Press::Display);
             }
             if state.has_recents {
-                let response = icons::button(ui, &icons.recent, "Recent books (O)", state.recents_open, None, colors);
+                let response = icons::button(ui, &icons.recent, &tip("Recent books", Action::Recents), state.recents_open, None, colors);
                 out.recents = Some(response.rect);
                 if response.clicked() {
                     out.press = Some(Press::Recents);
                 }
+            }
+            // Right of the recent books: the settings window (user 2026-12-13).
+            let gear = icons::button(ui, &icons.gear, &tip("Settings", Action::Settings), state.settings_open, None, colors);
+            out.settings = Some(gear.rect);
+            if gear.clicked() {
+                out.press = Some(Press::Settings);
             }
         });
     });

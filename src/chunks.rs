@@ -276,7 +276,8 @@ impl Maker {
                     }
                     // A mark inside the sentence (`,` `;` `:` a dash): a stop before the next word.
                     for k in 0..(timed.len() - first).saturating_sub(1) {
-                        let g = last_mark(&text[found[k].0..found[k + 1].0]).map_or(0.0, gap);
+                        // A full stop here is an abbreviation (`U.S.`), no stop.
+                        let g = last_mark(&text[found[k].0..found[k + 1].0]).filter(|&c| !matches!(c, '.' | '!' | '?' | '\u{2026}')).map_or(0.0, gap);
                         if g > 0.0 {
                             gaps.push((timed[first + k + 1].start, g));
                         }
@@ -306,7 +307,7 @@ pub fn cut(text: &str) -> Vec<&str> {
     let (mut start, mut end_mark) = (0, false);
     for (i, ch) in text.char_indices() {
         let long = i - start;
-        if ch.is_whitespace() && (end_mark || long > 250 || (long > 150 && text[..i].ends_with([',', ';', ':', '\u{2014}', '\u{2013}']))) {
+        if ch.is_whitespace() && ((end_mark && !abbreviation(&text[..i], &text[i..])) || long > 250 || (long > 150 && text[..i].ends_with([',', ';', ':', '\u{2014}', '\u{2013}']))) {
             out.push(&text[start..i]);
             start = i;
         }
@@ -315,6 +316,24 @@ pub fn cut(text: &str) -> Vec<&str> {
     }
     out.push(&text[start..]);
     out
+}
+
+/// Titles and the like that end in a full stop inside a sentence (`Mr.`, `Dr.`).
+const TITLES: [&str; 17] = ["mr", "mrs", "ms", "dr", "prof", "st", "mt", "jr", "sr", "gen", "col", "capt", "lt", "sgt", "rev", "hon", "vs"];
+
+/// The text before a white space ends in an abbreviation, so the full stop is not a sentence end: a title (`Mr.`), or letters with
+/// full stops (`U.S.`, `e.g.`) when the next word starts in lower case (`the U.S. and the U.K. agreed`).
+fn abbreviation(before: &str, after: &str) -> bool {
+    let from = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(k, c)| k + c.len_utf8());
+    let word = before[from..].trim_start_matches(['"', '\'', '(', '[', '\u{201C}', '\u{2018}']).trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']);
+    let Some(body) = word.strip_suffix('.') else { return false };
+    if TITLES.contains(&body.to_lowercase().as_str()) {
+        return true;
+    }
+    let parts: Vec<&str> = body.split('.').collect();
+    parts.len() >= 2
+        && parts.iter().all(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic))
+        && after.trim_start().chars().next().is_some_and(char::is_lowercase)
 }
 
 /// The sentences of a block: `cut` without the parts that have no letter.

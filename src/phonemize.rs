@@ -326,7 +326,7 @@ impl Phonemizer {
         let mut ctx = Ctx { future_vowel: None, future_to: false, shout, after_article: false, after_caps: false };
         for at in (0..items.len()).rev() {
             let article = after_article(&items, at);
-            let caps = self.after_caps(&items, at);
+            let caps = !article && self.after_caps(&items, at);
             match &mut items[at] {
                 Item::One(w) => {
                     if w.phonemes.is_none() {

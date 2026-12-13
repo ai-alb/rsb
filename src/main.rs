@@ -19,6 +19,7 @@ mod library;
 mod load;
 mod look;
 mod marks;
+mod names;
 mod note;
 mod panels;
 mod pictures;

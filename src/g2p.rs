@@ -1,9 +1,11 @@
-//! Text to phoneme ids, first part of the port of the html's `misaki-en`: British dictionaries and the `-s`, `-ed`, `-ing`
-//! endings. Not yet: unknown words (`g2p.onnx`), tags, stress rules, numbers. Such words are left out.
+//! Text to phoneme ids, the port of the html's `misaki-en`: British dictionaries, the `-s`, `-ed`, `-ing` endings and, for words
+//! the dictionaries lack, the model of `names.rs`. Not yet: tags, stress rules, numbers. Digits are left out.
 
 use std::collections::HashMap;
 use std::iter::Peekable;
 use std::str::Chars;
+
+use crate::names::Names;
 
 /// Phoneme ids of one call, without the two pads.
 const MOST: usize = 400;
@@ -11,42 +13,64 @@ const MOST: usize = 400;
 /// The parts of JSON that the voice files use.
 pub enum Json {
     Str(String),
-    Num(i64),
+    Num(f64),
+    Arr(Vec<Json>),
     Obj(HashMap<String, Json>),
     Other,
 }
 
-/// Reads one value. Bad input gives `Other` or a short object, never a panic.
+/// Reads a whole file.
+pub fn read(text: &str) -> Json {
+    parse(&mut text.chars().peekable(), 0)
+}
+
+/// Reads one value. Bad input gives `Other` or a short object or list, never a panic.
 pub fn parse(c: &mut Peekable<Chars>, depth: u8) -> Json {
     skip(c);
     match c.next() {
         Some('"') => Json::Str(string(c)),
-        Some(open @ ('{' | '[')) if depth < 8 => {
+        Some('{') if depth < 8 => {
             let mut map = HashMap::new();
             loop {
                 skip(c);
                 match c.peek() {
                     None => break,
-                    Some('}' | ']') => {
+                    Some('}') => {
                         c.next();
                         break;
                     }
                     Some(_) => {}
                 }
-                let first = parse(c, depth + 1);
+                let key = parse(c, depth + 1);
                 skip(c);
-                if open == '{' && c.next_if_eq(&':').is_some() {
+                if c.next_if_eq(&':').is_some() {
                     let value = parse(c, depth + 1);
-                    if let Json::Str(key) = first {
+                    if let Json::Str(key) = key {
                         map.insert(key, value);
                     }
                 }
             }
-            if open == '{' { Json::Obj(map) } else { Json::Other }
+            Json::Obj(map)
+        }
+        Some('[') if depth < 8 => {
+            let mut list = Vec::new();
+            loop {
+                skip(c);
+                match c.peek() {
+                    None => break,
+                    Some(']') => {
+                        c.next();
+                        break;
+                    }
+                    Some(_) => {}
+                }
+                list.push(parse(c, depth + 1));
+            }
+            Json::Arr(list)
         }
         Some(first) => {
             let mut word = first.to_string();
-            while let Some(x) = c.next_if(|x| !matches!(x, ',' | '}' | ']') && !x.is_whitespace()) {
+            while let Some(x) = c.next_if(|x| !matches!(x, ',' | '}' | ']' | ':') && !x.is_whitespace()) {
                 word.push(x);
             }
             word.parse().map_or(Json::Other, Json::Num)
@@ -81,7 +105,7 @@ fn string(c: &mut Peekable<Chars>) -> String {
 
 /// Adds the words of a dictionary file; a word already there stays. Of a word with several sounds the default is taken.
 pub fn add_words(words: &mut HashMap<String, String>, text: &str) {
-    let Json::Obj(map) = parse(&mut text.chars().peekable(), 0) else { return };
+    let Json::Obj(map) = read(text) else { return };
     for (word, value) in map {
         let sound = match value {
             Json::Str(s) => Some(s),
@@ -133,10 +157,11 @@ fn sound(words: &HashMap<String, String>, word: &str) -> Option<String> {
     None
 }
 
-/// The model's input for the start of `text`: whole words while they fit, with the 0 pad at both ends.
-pub fn ids(text: &str, words: &HashMap<String, String>, vocab: &HashMap<String, Json>) -> Vec<i64> {
+/// The model's input for the start of `text`: whole words while they fit, with the 0 pad at both ends. `names`: the words of the
+/// text that neither dictionary has.
+pub fn ids(text: &str, words: &HashMap<String, String>, vocab: &HashMap<String, Json>, names: &mut Names) -> Vec<i64> {
     let id = |ch: char| match vocab.get(ch.to_string().as_str()) {
-        Some(Json::Num(n)) => Some(*n),
+        Some(Json::Num(n)) => Some(*n as i64),
         _ => None,
     };
     let mut out = vec![0];
@@ -149,7 +174,9 @@ pub fn ids(text: &str, words: &HashMap<String, String>, vocab: &HashMap<String, 
             continue;
         }
         if !word.is_empty() {
-            let said = sound(words, word.trim_end_matches('\'')).unwrap_or_default().replace('ɾ', "T").replace('ʔ', "t");
+            let whole = word.trim_end_matches('\'');
+            // A word the dictionaries lack (a name) is read letter by letter by the model.
+            let said = sound(words, whole).or_else(|| names.say(whole)).unwrap_or_default().replace('ɾ', "T").replace('ʔ', "t");
             let new: Vec<i64> = said.chars().filter_map(id).collect();
             if out.len() + new.len() > MOST {
                 break;

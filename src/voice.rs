@@ -16,6 +16,7 @@ use ort::value::Tensor;
 
 use crate::db::Db;
 use crate::g2p::{self, Json};
+use crate::names::Names;
 use crate::scroll::Glide;
 
 /// Read aloud keeps the sentence this far down the view, as a share of its height (html `ttsScrollTo`: a quarter).
@@ -54,7 +55,7 @@ pub fn set_volume(value: f32) {
     VOLUME_NOW.store(value.clamp(*VOLUME.start(), *VOLUME.end()).to_bits(), Ordering::Relaxed);
 }
 /// The files the voice needs in its folder.
-pub const FILES: [&str; 5] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json"];
+pub const FILES: [&str; 7] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json", "g2p.onnx", "g2p.json"];
 /// ONNX Runtime allows one environment per process: it is made once and kept.
 static ENV: OnceLock<Environment> = OnceLock::new();
 
@@ -232,7 +233,7 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
             return Err(format!("file not found: {}", file.display()));
         }
     }
-    let [dll, model, config, gold, silver] = files;
+    let [dll, model, config, gold, silver, names_model, names_json] = files;
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let mut words = HashMap::new();
     g2p::add_words(&mut words, &read(&gold)?);
@@ -242,6 +243,7 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
     let env = environment(&dll)?;
     let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
     let mut session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
+    let mut names = Names::load(env, &names_model, &read(&names_json)?)?;
     // Each sentence with its place in the block text, in bytes.
     let list: Vec<(usize, &str, usize)> = blocks
         .iter()
@@ -257,7 +259,7 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
         if stopped() {
             break;
         }
-        let ids = g2p::ids(text, &words, &vocab);
+        let ids = g2p::ids(text, &words, &vocab, &mut names);
         if ids.len() > 2 {
             let wave = synthesize(&mut session, ids, voice, speed())?;
             let samples = trim(&wave);

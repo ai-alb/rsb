@@ -1,6 +1,7 @@
 //! The book column: which blocks are laid out, and how tall the others are taken to be.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use eframe::egui;
 
@@ -50,7 +51,7 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
 /// Returns the first block on screen.
-pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, hits: &mut Hits) -> usize {
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
     let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
     let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
@@ -135,7 +136,8 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
             ui.allocate_space(egui::vec2(width, *height)).1
         } else {
             let color = text_color;
-            let (job, lead) = inline::job(block, body, LINE, color, link_color, width);
+            let marked = mark.as_ref().filter(|(b, _)| *b == i).map(|(_, r)| r.clone());
+            let (job, lead) = inline::job_marked(block, body, LINE, color, link_color, width, marked);
             let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
             // The whole column is taken, so that centred and right aligned rows have their place.
             let mut sense = egui::Sense::click_and_drag();

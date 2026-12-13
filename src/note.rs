@@ -223,6 +223,9 @@ pub struct Preview {
     offset: f32,
     body: f32,
     on_popup: bool,
+    /// Counts the previews opened: each has its own window and scroll state, so that a short note's size is not
+    /// carried over to a long one.
+    serial: u64,
 }
 
 impl Preview {
@@ -306,6 +309,10 @@ impl Preview {
                 let wait = OPEN_AFTER.saturating_sub(since.elapsed());
                 if wait.is_zero() {
                     self.text = note_blocks(book, link);
+                    if self.text.is_some() {
+                        self.serial += 1;
+                        ctx.request_repaint();
+                    }
                     if self.text.is_none() {
                         // No note behind it: not asked again until the pointer leaves.
                         self.muted = Some(link);
@@ -355,16 +362,17 @@ impl Preview {
         if y + height > screen.bottom() - MARGIN {
             y = if anchor.top() - GAP - height >= screen.top() + MARGIN { anchor.top() - GAP - height } else { (screen.bottom() - height - MARGIN).max(screen.top() + MARGIN) };
         }
+        let serial = self.serial;
         let frame = egui::Frame::new()
             .fill(colors.bg)
             .stroke(egui::Stroke::new(BORDER, crate::theme::blend(colors.fg, colors.line, 0.4)))
             .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(PAD_X, PAD_Y))
             .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(110) });
-        let area = egui::Area::new(egui::Id::unique("footnote preview")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique(("footnote preview", self.serial))).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - pad_x);
-                egui::ScrollArea::vertical().max_height(inner).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(serial).max_height(inner).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = gap;
                     for galley in galleys {
                         ui.add(egui::Label::new(galley).selectable(false));

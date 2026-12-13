@@ -15,6 +15,9 @@ pub const RED: Color32 = Color32::from_rgb(0xdc, 0x32, 0x2f);
 /// Text selection (`--sel`, `--selt`).
 pub const SELECTION: Color32 = Color32::from_rgb(0x85, 0x99, 0x00);
 pub const SELECTION_TEXT: Color32 = Color32::from_rgb(0x00, 0x2b, 0x36);
+/// The search hit marked in the text (html `mark[data-hit]`).
+pub const MARK: Color32 = Color32::from_rgb(0xb5, 0x89, 0x00);
+pub const MARK_TEXT: Color32 = Color32::from_rgb(0x00, 0x2b, 0x36);
 /// Interface size of the old html (`--us`): the bar and the panels, not the book or the start page.
 pub const ZOOM: f32 = 1.2;
 

@@ -14,6 +14,7 @@ mod note;
 mod pictures;
 mod recents;
 mod scroll;
+mod search;
 mod settings;
 mod sidebar;
 mod theme;
@@ -99,6 +100,8 @@ struct App {
     recents: recents::Panel,
     /// Contents panel (T).
     sidebar: sidebar::Sidebar,
+    /// Search panel (/).
+    search: search::Search,
     /// Bookmarks of the open book.
     bookmarks: Vec<db::Bookmark>,
     /// Hand-made settings as last written.
@@ -149,6 +152,7 @@ impl App {
                 self.glide = Default::default();
                 self.show_recents = false;
                 self.note.dismiss();
+                self.search.reset();
                 self.path = Some(path.to_string_lossy().into_owned());
                 self.load_bookmarks();
                 let top = self.remember(&book);
@@ -323,6 +327,25 @@ impl App {
         self.load_bookmarks();
     }
 
+    /// Opens or closes the search panel.
+    fn toggle_search(&mut self) {
+        if self.book.is_none() {
+            self.message = Some(("Open a book first.".to_owned(), Instant::now()));
+        } else {
+            self.search.toggle();
+        }
+    }
+
+    /// The search asked to show a hit: Back keeps the place the search started from.
+    fn search_action(&mut self, ctx: &egui::Context, action: search::Action) {
+        let search::Action::Goto { block, push } = action;
+        if push {
+            self.go(ctx, block);
+        } else {
+            self.jump(ctx, block);
+        }
+    }
+
     /// Shows or hides the recent books.
     fn toggle_recents(&mut self) {
         self.show_recents = !self.show_recents;
@@ -414,6 +437,17 @@ impl eframe::App for App {
             self.save_settings();
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        // /: search. N / Shift+N: next / previous hit while the panel is open.
+        if !typing && ui.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.command && !i.modifiers.alt) {
+            self.search.open_panel_if(self.book.is_some());
+        }
+        let mut found = None;
+        if !typing && self.search.open {
+            let (n, shift) = ui.input(|i| (i.key_pressed(egui::Key::N) && !i.modifiers.command && !i.modifiers.alt, i.modifiers.shift));
+            if n {
+                found = self.search.next(if shift { -1 } else { 1 }, self.top);
+            }
+        }
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
             let ctx = ui.ctx().clone();
             self.toggle_bookmark(&ctx);
@@ -449,6 +483,8 @@ impl eframe::App for App {
         let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none() && !typing, i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
         if key_esc && self.show_recents {
             self.show_recents = false;
+        } else if key_esc && self.search.open {
+            self.search.close();
         } else if key_esc && self.sidebar.escape() {
             // Esc cleared the contents filter or closed the panel.
         } else if key_esc && self.note.is_open() {
@@ -457,13 +493,14 @@ impl eframe::App for App {
         } else if key_f || (key_esc && full) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
+        let mark = self.search.mark();
         let mut hits = Hits::default();
         let mut picked = None;
         let colors = theme::colors(TEXT_PCT, BACK_PCT);
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, search_open: self.search.open, has_recents: !self.recents.list.is_empty(), flash };
         let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);
@@ -499,7 +536,7 @@ impl eframe::App for App {
                     moved = Some(self.glide.shift(by));
                 }
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -525,7 +562,7 @@ impl eframe::App for App {
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
-                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut hits);
+                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, mark, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -564,6 +601,9 @@ impl eframe::App for App {
                 picked = picked.or(self.recents.popup(ui.ctx(), icons, &colors, top_bar.bottom, current));
             }
         }
+        if let Some(book) = self.book.as_ref() {
+            found = self.search.show(ui.ctx(), top_bar.bottom, book, self.top, &colors).or(found);
+        }
         if !self.show_recents {
             self.recents.popup_rect = None;
         }
@@ -589,7 +629,12 @@ impl eframe::App for App {
                 self.pick(&ctx);
             }
             Some(bar::Press::Recents) => self.toggle_recents(),
+            Some(bar::Press::Search) => self.toggle_search(),
             None => {}
+        }
+        if let Some(action) = found {
+            let ctx = ui.ctx().clone();
+            self.search_action(&ctx, action);
         }
         if let Some(action) = side {
             let ctx = ui.ctx().clone();

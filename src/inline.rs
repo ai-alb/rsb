@@ -2,7 +2,10 @@
 
 use eframe::egui;
 
+use std::ops::Range;
+
 use crate::css::{Align, Raise, Style};
+use crate::theme;
 use crate::epub::Block;
 
 /// Line height of headings (html 1.25).
@@ -20,6 +23,11 @@ fn family(style: &Style) -> egui::FontFamily {
 /// `body` and `line`: body text size and line height factor. `width`: column width.
 /// Also returns how many characters were put in front of the block's text (indent anchor).
 pub fn job(block: &Block, body: f32, line: f32, color: egui::Color32, link: egui::Color32, width: f32) -> (egui::text::LayoutJob, usize) {
+    job_marked(block, body, line, color, link, width, None)
+}
+
+/// As `job`, with the bytes `mark` of the block text marked (a search hit).
+pub fn job_marked(block: &Block, body: f32, line: f32, color: egui::Color32, link: egui::Color32, width: f32, mark: Option<Range<usize>>) -> (egui::text::LayoutJob, usize) {
     let line = if block.heading { HEADING_LINE } else { line };
     let format = |style: &Style, linked: bool| {
         let size = (body * style.scale).round().max(6.0);
@@ -47,14 +55,32 @@ pub fn job(block: &Block, body: f32, line: f32, color: egui::Color32, link: egui
     let mut lead = 0;
     for span in &block.spans {
         let f = format(&span.style, span.link.is_some());
-        if indent > 0.0 && lead == 0 {
-            // Justifying a row drops space before its first glyph, so a zero width glyph goes first.
-            job.append("\u{200B}", 0.0, f.clone());
-            lead = 1;
-            job.append(&block.text[span.start..span.end], indent, f);
-            indent = 0.0;
-        } else {
-            job.append(&block.text[span.start..span.end], 0.0, f);
+        // The span in up to three pieces: before the mark, the mark, after it.
+        let cuts = match mark.as_ref().filter(|m| m.start < span.end && m.end > span.start) {
+            Some(m) => {
+                let (from, to) = (m.start.max(span.start), m.end.min(span.end));
+                [(span.start, from, false), (from, to, true), (to, span.end, false)]
+            }
+            None => [(span.start, span.end, false), (0, 0, false), (0, 0, false)],
+        };
+        for (from, to, hit) in cuts {
+            if to <= from {
+                continue;
+            }
+            let mut f = f.clone();
+            if hit {
+                f.background = theme::MARK;
+                f.color = theme::MARK_TEXT;
+            }
+            if indent > 0.0 && lead == 0 {
+                // Justifying a row drops space before its first glyph, so a zero width glyph goes first.
+                job.append("\u{200B}", 0.0, f.clone());
+                lead = 1;
+                job.append(&block.text[from..to], indent, f);
+                indent = 0.0;
+            } else {
+                job.append(&block.text[from..to], 0.0, f);
+            }
         }
     }
     job.wrap.max_width = width;

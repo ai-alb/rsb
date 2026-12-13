@@ -12,6 +12,7 @@ pub struct Icons {
     pub toc: egui::TextureHandle,
     pub bookmark: egui::TextureHandle,
     pub open: egui::TextureHandle,
+    pub find: egui::TextureHandle,
     pub recent: egui::TextureHandle,
     /// Shown on the bookmark button after a press: done / not done.
     pub ok: egui::TextureHandle,
@@ -46,6 +47,7 @@ impl Icons {
             toc: icon!(ctx, "toc"),
             bookmark: icon!(ctx, "bookmark"),
             open: icon!(ctx, "open"),
+            find: icon!(ctx, "find"),
             recent: icon!(ctx, "recent"),
             ok: icon!(ctx, "ok"),
             err: icon!(ctx, "err"),

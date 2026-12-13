@@ -1,9 +1,11 @@
 //! Read aloud, first step: a fixed sentence through `onnxruntime.dll` and Paradee, both from the `tts` folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::OnceLock;
 
 use eframe::egui;
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -17,12 +19,23 @@ const VOICE: i64 = 1;
 /// ɹˈiːd əlˈWd ɪz ɹˈɛdi. ðˈɪs ɪz ðə vˈYs ju ʧˈQz, spˈiːkɪŋ at nˈɔːməl spˈiːd.
 const TEST: &[i64] = &[0, 123, 156, 51, 158, 46, 16, 83, 54, 156, 39, 46, 16, 102, 68, 16, 123, 156, 86, 46, 51, 4, 16, 81, 156, 102, 61, 16, 102, 68, 16, 81, 83, 16, 64, 156, 41, 61, 16, 52, 63, 16, 133, 156, 33, 68, 3, 16, 61, 58, 156, 51, 158, 53, 102, 112, 16, 43, 62, 16, 56, 156, 76, 158, 55, 83, 54, 16, 61, 58, 156, 51, 158, 46, 4, 0];
 
+/// The files the voice needs in its folder.
+pub const FILES: [&str; 2] = ["onnxruntime.dll", "paradee.onnx"];
+/// ONNX Runtime allows one environment per process: it is made once and kept.
+static ENV: OnceLock<Environment> = OnceLock::new();
+
 #[derive(Default)]
 pub struct Voice {
+    /// The folder the user chose; None: `tts` in the data folder.
+    pub chosen: Option<PathBuf>,
     job: Option<Receiver<Result<(), String>>>,
 }
 
 impl Voice {
+    pub fn folder(&self) -> PathBuf {
+        self.chosen.clone().unwrap_or_else(|| Db::folder().join("tts"))
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -34,8 +47,9 @@ impl Voice {
         }
         let (send, receive) = mpsc::channel();
         let ctx = ctx.clone();
+        let folder = self.folder();
         std::thread::spawn(move || {
-            let _ = send.send(speak());
+            let _ = send.send(speak(&folder));
             ctx.request_repaint();
         });
         self.job = Some(receive);
@@ -53,10 +67,8 @@ impl Voice {
     }
 }
 
-fn speak() -> Result<(), String> {
-    let folder = Db::folder().join("tts");
-    let dll = folder.join("onnxruntime.dll");
-    let model = folder.join("paradee.onnx");
+fn speak(folder: &Path) -> Result<(), String> {
+    let [dll, model] = FILES.map(|name| folder.join(name));
     for file in [&dll, &model] {
         if !file.is_file() {
             return Err(format!("file not found: {}", file.display()));
@@ -66,10 +78,19 @@ fn speak() -> Result<(), String> {
     play(&wav(trim(&wave)))
 }
 
-fn synthesize(dll: &Path, model: &Path) -> Result<Vec<f32>, String> {
+/// The runtime of the first folder used stays loaded until the app closes.
+fn environment(dll: &Path) -> Result<&'static Environment, String> {
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
     // Loaded by full path, so that an older copy in the Windows folder is never picked up.
     let env = ort::init_from(dll).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
-    let mut builder = Session::builder(&env).map_err(|e| e.to_string())?;
+    Ok(ENV.get_or_init(|| env))
+}
+
+fn synthesize(dll: &Path, model: &Path) -> Result<Vec<f32>, String> {
+    let env = environment(dll)?;
+    let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
     let mut session = builder.commit_from_file(model).map_err(|e| e.to_string())?;
     let ids = Tensor::from_array(([1usize, TEST.len()], TEST.to_vec())).map_err(|e| e.to_string())?;
     let speed = Tensor::from_array(([1usize], vec![1.0f32])).map_err(|e| e.to_string())?;

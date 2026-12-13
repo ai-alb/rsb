@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Stroke};
 use crate::icons::Icons;
 use crate::keys::{self, Action};
 use crate::theme::{self, Colors, ZOOM};
+use crate::voice::Voice;
 use crate::{library, recents, scroll, widgets};
 
 const WIDTH: f32 = 460.0;
@@ -23,6 +24,10 @@ pub enum Request {
     /// A key binding changed: write them to the database.
     Keys,
     Library(recents::Action),
+    /// Ask for the voice folder.
+    VoiceFolder,
+    /// Back to the default voice folder.
+    DefaultVoiceFolder,
 }
 
 #[derive(Default)]
@@ -82,7 +87,7 @@ impl Prefs {
     }
 
     /// `corner`: where the window's top right corner goes, just under the gear.
-    pub fn show(&mut self, ctx: &egui::Context, corner: egui::Pos2, icons: &Icons, colors: &Colors) -> Option<Request> {
+    pub fn show(&mut self, ctx: &egui::Context, corner: egui::Pos2, icons: &Icons, colors: &Colors, voice: &Voice) -> Option<Request> {
         if !self.open {
             self.rect = None;
             return None;
@@ -125,7 +130,7 @@ impl Prefs {
         let row_pad = egui::vec2(10.0, 5.0) * ZOOM;
         let big_pad = egui::vec2(10.0, 7.0) * ZOOM;
         let radius = 8.0 * ZOOM;
-        let (mut close, mut reset_keys, mut library_request) = (false, false, None);
+        let (mut close, mut reset_keys, mut library_request, mut voice_request) = (false, false, None, None);
         let area = egui::Area::new(egui::Id::unique("settings window")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -191,6 +196,26 @@ impl Prefs {
                     library::put(ui, "Library", widgets::bold(14.0 * ZOOM), wide, 1, colors.fg);
                     ui.add_space(12.0);
                     library_request = library::settings_rows(ui, &mut self.armed, colors, wide);
+                    let (line, _) = ui.allocate_exact_size(egui::vec2(wide, 1.0), egui::Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, colors.sep);
+                    ui.add_space(12.0);
+                    library::put(ui, "Read aloud", widgets::bold(14.0 * ZOOM), wide, 1, colors.fg);
+                    ui.add_space(12.0);
+                    library::put(ui, "Voice folder: onnxruntime.dll and paradee.onnx.", small.clone(), wide, 2, muted);
+                    ui.add_space(4.0);
+                    library::put(ui, &voice.folder().to_string_lossy(), small.clone(), wide, 3, colors.fg.gamma_multiply(0.9));
+                    ui.add_space(8.0);
+                    if widgets::button(ui, "Change folder\u{2026}", small.clone(), big_pad, radius, Some(wide), Color32::TRANSPARENT, colors.border, colors.fg).clicked() {
+                        voice_request = Some(Request::VoiceFolder);
+                    }
+                    if voice.chosen.is_some() {
+                        ui.add_space(4.0);
+                        if widgets::button(ui, "Use the default folder", small.clone(), big_pad, radius, Some(wide), Color32::TRANSPARENT, colors.border, colors.fg).clicked() {
+                            voice_request = Some(Request::DefaultVoiceFolder);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    library::put(ui, "A different onnxruntime.dll is used after a restart.", widgets::font(11.0 * ZOOM), wide, 2, muted);
                 });
             });
         });
@@ -203,6 +228,9 @@ impl Prefs {
         }
         if let Some(action) = library_request {
             request = Some(Request::Library(action));
+        }
+        if voice_request.is_some() {
+            request = voice_request;
         }
         if close {
             self.close();

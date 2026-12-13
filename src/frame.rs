@@ -325,9 +325,11 @@ impl eframe::App for App {
             (true, Some(gear)) => egui::pos2(gear.right(), gear.bottom() + 6.0),
             _ => egui::pos2(top_bar.settings.map_or(screen.right() - 14.0, |r| r.right()), top_bar.bottom + 6.0),
         };
-        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), corner, icons, &colors)) {
+        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), corner, icons, &colors, &self.voice)) {
             Some(prefs::Request::Keys) => self.save_keys(),
             Some(prefs::Request::Library(action)) => picked = Some(action),
+            Some(prefs::Request::VoiceFolder) => self.choose_voice_folder(),
+            Some(prefs::Request::DefaultVoiceFolder) => self.set_voice_folder(None),
             None => {}
         }
         if let Some(action) = picked {

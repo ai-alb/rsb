@@ -1,13 +1,15 @@
 //! Settings the user changes by hand (text size, contents panel width): kept in the database.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::{keys, library, look, App, SAVE_EVERY, SIZE_RANGE};
+use crate::{keys, library, look, voice, App, SAVE_EVERY, SIZE_RANGE};
 
 const SIZE: &str = "size";
 const PANEL_WIDTH: &str = "panel_width";
 const SHELF_GRID: &str = "shelf_grid";
 const SHELF_SCALE: &str = "shelf_scale";
+const VOICE_FOLDER: &str = "tts_dir";
 
 /// Text size, contents width, display settings, library view (grid, cover size).
 type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32));
@@ -48,6 +50,10 @@ impl App {
                 self.recents.scale = v.clamp(*library::SCALE.start(), *library::SCALE.end());
             }
         }
+        if let Ok(Some(v)) = db.setting(VOICE_FOLDER) {
+            // Empty: the default folder.
+            self.voice.chosen = Some(v).filter(|v| !v.is_empty()).map(PathBuf::from);
+        }
         keys::load(|key| db.setting(key).ok().flatten());
         self.stored.values = self.snapshot();
     }
@@ -58,6 +64,26 @@ impl App {
         let done = keys::ALL.iter().try_for_each(|a| db.set_setting(a.db_key(), &keys::encode(keys::get(*a))));
         if let Err(e) = done {
             self.message = Some((format!("Cannot save the keys: {e}"), Instant::now()));
+        }
+    }
+
+    /// Asks for the folder that holds the voice files.
+    pub fn choose_voice_folder(&mut self) {
+        let Some(folder) = rfd::FileDialog::new().set_directory(self.voice.folder()).pick_folder() else { return };
+        let missing: Vec<&str> = voice::FILES.into_iter().filter(|name| !folder.join(name).is_file()).collect();
+        if !missing.is_empty() {
+            self.message = Some((format!("Not in that folder: {}", missing.join(", ")), Instant::now()));
+        }
+        self.set_voice_folder(Some(folder));
+    }
+
+    /// None: back to the default folder. Written at once.
+    pub fn set_voice_folder(&mut self, folder: Option<PathBuf>) {
+        self.voice.chosen = folder;
+        let Some(db) = &self.db else { return };
+        let value = self.voice.chosen.as_ref().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        if let Err(e) = db.set_setting(VOICE_FOLDER, &value) {
+            self.message = Some((format!("Cannot save the voice folder: {e}"), Instant::now()));
         }
     }
 

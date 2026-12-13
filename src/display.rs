@@ -91,6 +91,8 @@ impl Display {
                 egui::ScrollArea::vertical().id_salt("display list").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0 * theme::ZOOM, 0.0);
                     ui.spacing_mut().slider_width = (ui.available_width() - 90.0 * theme::ZOOM).max(60.0);
+                    hint(ui, colors);
+                    split(ui, colors, true);
                     row(ui, colors, "Font size", size, FONT, 1.0, " px");
                     split(ui, colors, true);
                     row(ui, colors, "Page width", &mut values[look::WIDTH], look::range(look::WIDTH), 10.0, " px");
@@ -103,14 +105,21 @@ impl Display {
                     split(ui, colors, true);
                     row(ui, colors, "Paragraph spacing", &mut values[look::PARAGRAPH], look::range(look::PARAGRAPH), 0.1, " em");
                     split(ui, colors, true);
+                    let mut white = look::white_images();
+                    ui.checkbox(&mut white, "White behind transparent images");
+                    values[look::IMAGE] = if white { 1.0 } else { 0.0 };
+                    split(ui, colors, true);
                     ui.label(egui::RichText::new("Font").font(widgets::bold(TEXT)));
                     ui.add_space(NAME_GAP);
                     let mut font = look::font();
-                    egui::ComboBox::from_id_salt("font").selected_text(fonts::NAMES[font]).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
+                    let list = egui::ComboBox::from_id_salt("font").selected_text(fonts::NAMES[font]).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
                         for (i, name) in fonts::NAMES.iter().enumerate() {
                             ui.selectable_value(&mut font, i, *name);
                         }
                     });
+                    // Alt + wheel up: the item above (html `select` branch of the wheel handler).
+                    let n = alt_wheel_list(ui, list.response.rect);
+                    font = (font as i32 - n).clamp(0, fonts::NAMES.len() as i32 - 1) as usize;
                     values[look::FONT] = font as f32;
                     split(ui, colors, true);
                     ui.label(egui::RichText::new("Alignment").font(widgets::bold(TEXT)));
@@ -121,11 +130,17 @@ impl Display {
                         look::Alignment::Left => "Left",
                         look::Alignment::Justified => "Justified",
                     };
-                    egui::ComboBox::from_id_salt("alignment").selected_text(name(align)).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
-                        for a in [look::Alignment::Book, look::Alignment::Left, look::Alignment::Justified] {
+                    let all = [look::Alignment::Book, look::Alignment::Left, look::Alignment::Justified];
+                    let list = egui::ComboBox::from_id_salt("alignment").selected_text(name(align)).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
+                        for a in all {
                             ui.selectable_value(&mut align, a, name(a));
                         }
                     });
+                    let n = alt_wheel_list(ui, list.response.rect);
+                    if n != 0 {
+                        let at = all.iter().position(|a| *a == align).unwrap_or(0) as i32;
+                        align = all[(at - n).clamp(0, 2) as usize];
+                    }
                     values[look::ALIGN] = align as u8 as f32;
                     // html `#set>*` gives the reset button `padding: 10px 0` and no gap above it: the button sits on the line.
                     split(ui, colors, false);
@@ -201,7 +216,7 @@ fn row(ui: &mut egui::Ui, colors: &Colors, name: &str, value: &mut f32, range: R
     // The unit sits beside the box and takes its width from the slider (html grid column `auto`).
     let unit = if suffix.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(suffix.to_owned(), widgets::font(TEXT), colors.fg).size().x };
     let track = (ui.available_width() - GAP - BOX - unit).max(60.0);
-    ui.horizontal(|ui| {
+    let line = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         slider(ui, track, value, &range, step);
         ui.add_space(GAP);
@@ -210,6 +225,62 @@ fn row(ui: &mut egui::Ui, colors: &Colors, name: &str, value: &mut f32, range: R
             ui.label(egui::RichText::new(suffix).font(widgets::font(TEXT)));
         }
     });
+    // Alt + wheel over the controls: one step per notch, up = more (html wheel handler on `#set`).
+    let notches = alt_wheel(ui, line.response.rect);
+    if notches != 0 {
+        let (low, high, step) = (*range.start(), *range.end(), step as f32);
+        *value = (((*value + notches as f32 * step) / step).round() * step).clamp(low, high);
+    }
+}
+
+/// Wheel notches with Alt held while the pointer is over `rect`: up counts +1, down -1. They are taken from the input, so
+/// the panel does not scroll with them.
+fn alt_wheel(ui: &egui::Ui, rect: egui::Rect) -> i32 {
+    if !ui.rect_contains_pointer(rect) {
+        return 0;
+    }
+    ui.input_mut(|i| {
+        let mut notches = 0;
+        for event in &i.events {
+            if let egui::Event::MouseWheel { delta, modifiers, .. } = event {
+                if modifiers.alt && delta.y != 0.0 {
+                    notches += if delta.y > 0.0 { 1 } else { -1 };
+                }
+            }
+        }
+        if notches != 0 {
+            i.smooth_scroll_delta = egui::Vec2::ZERO;
+        }
+        notches
+    })
+}
+
+/// A list takes one step per 120 ms at most (html `now - wt > 120`): -1, 0 or 1.
+fn alt_wheel_list(ui: &egui::Ui, rect: egui::Rect) -> i32 {
+    let notches = alt_wheel(ui, rect);
+    if notches == 0 {
+        return 0;
+    }
+    let now = ui.input(|i| i.time);
+    let id = egui::Id::new("display list wheel");
+    let last = ui.ctx().data(|d| d.get_temp::<f64>(id)).unwrap_or(f64::NEG_INFINITY);
+    if now - last < 0.12 {
+        return 0;
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, now));
+    notches.signum()
+}
+
+/// The first line of the panel (html `#wh`): 12 px, 70 % opacity.
+fn hint(ui: &mut egui::Ui, colors: &Colors) {
+    let size = 12.0 * theme::ZOOM;
+    let ink = colors.fg.gamma_multiply(0.7);
+    let format = |font: egui::FontId| egui::TextFormat { font_id: font, color: ink, line_height: Some(size * 1.4), ..Default::default() };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ui.available_width();
+    job.append("Alt + scroll", 0.0, format(widgets::bold(size)));
+    job.append(" over a slider, number box or list changes it.", 0.0, format(widgets::font(size)));
+    ui.label(job);
 }
 
 /// The value as the html number box shows it: whole numbers for whole steps, else up to two decimals.

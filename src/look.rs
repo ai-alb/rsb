@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-pub const COUNT: usize = 8;
+pub const COUNT: usize = 9;
 /// Index of each setting in `snapshot`.
 pub const WIDTH: usize = 0;
 pub const TEXT: usize = 1;
@@ -16,14 +16,16 @@ pub const ALIGN: usize = 5;
 pub const FONT: usize = 6;
 /// The theme the top bar button shows (html `S.t`): index into `THEMES`. Brightness is set with it, then changes freely.
 pub const THEME: usize = 7;
+/// White behind pictures (html `S.ib`, CSS 1854): 1 = on. Only transparent pixels show it; pictures are never inverted.
+pub const IMAGE: usize = 8;
 /// The three themes of the html (`THEMES` solar, sol2, sol3): name, text and background brightness in percent.
 pub const THEMES: [(&str, f32, f32); 3] = [("Dark", 65.0, 20.0), ("Normal", 70.0, 55.0), ("Bright", 80.0, 60.0)];
 
 /// Database keys, in the same order.
-pub const KEYS: [&str; COUNT] = ["page_width", "text_pct", "back_pct", "line", "paragraph", "align", "font", "theme"];
+pub const KEYS: [&str; COUNT] = ["page_width", "text_pct", "back_pct", "line", "paragraph", "align", "font", "theme", "image_white"];
 /// Defaults of the old html (`DEF`): page width 960, text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
-const DEFAULT: [f32; COUNT] = [960.0, 80.0, 60.0, 1.6, 0.8, 2.0, 0.0, 2.0];
-const RANGE: [(f32, f32); COUNT] = [(400.0, 1600.0), (30.0, 100.0), (20.0, 100.0), (1.0, 3.0), (0.0, 3.0), (0.0, 2.0), (0.0, 6.0), (0.0, 2.0)];
+const DEFAULT: [f32; COUNT] = [960.0, 80.0, 60.0, 1.6, 0.8, 2.0, 0.0, 2.0, 1.0];
+const RANGE: [(f32, f32); COUNT] = [(400.0, 1600.0), (30.0, 100.0), (20.0, 100.0), (1.0, 3.0), (0.0, 3.0), (0.0, 2.0), (0.0, 6.0), (0.0, 2.0), (0.0, 1.0)];
 /// Page width minus the side padding of the old html (2 x 28 px) is the text column.
 const SIDE: f32 = 56.0;
 
@@ -52,6 +54,7 @@ static VALUES: [Value; COUNT] = [
     Value::new(DEFAULT[ALIGN]),
     Value::new(DEFAULT[FONT]),
     Value::new(DEFAULT[THEME]),
+    Value::new(DEFAULT[IMAGE]),
 ];
 
 /// Body text alignment (html `sa`): the book's own, left, or justified.
@@ -123,6 +126,11 @@ pub fn align() -> Alignment {
 /// Index of the book font in `fonts::NAMES` (html `S.f`): 0 = book default.
 pub fn font() -> usize {
     VALUES[FONT].get().round().clamp(0.0, 6.0) as usize
+}
+
+/// Pictures get a white background (shows through transparent pixels).
+pub fn white_images() -> bool {
+    VALUES[IMAGE].get() >= 0.5
 }
 
 /// Index of the theme in `THEMES` the bar button shows.

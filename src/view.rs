@@ -53,7 +53,8 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 /// Returns the first block on screen.
 pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
     let colors = theme::now();
-    let (text_color, line_color, link_color) = (colors.text, colors.line, colors.link);
+    // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
+    let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
     let width = ui.available_width();
     let clip = ui.clip_rect();
     // Not while a panel or popup is over the book.
@@ -126,7 +127,17 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], te
             match texture {
                 Some(t) => {
                     let image = egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), s));
-                    ui.vertical_centered(|ui| ui.add(image)).response.rect
+                    let white = look::white_images();
+                    ui.vertical_centered(|ui| {
+                        // Behind the picture, so transparent parts show white (html CSS 1854 `img{background:#fff}`). Never inverted.
+                        let back = white.then(|| ui.painter().add(egui::Shape::Noop));
+                        let drawn = ui.add(image);
+                        if let Some(back) = back {
+                            ui.painter().set(back, egui::Shape::rect_filled(drawn.rect, 0.0, egui::Color32::WHITE));
+                        }
+                    })
+                    .response
+                    .rect
                 }
                 None => ui.allocate_space(egui::vec2(width, guess)).1,
             }

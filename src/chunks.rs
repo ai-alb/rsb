@@ -46,8 +46,11 @@ const CONTEXT: usize = 2;
 const CUT_LEAD: f32 = 0.03;
 /// The fade at the two cut edges, in milliseconds: a cut in the middle of a wave clicks.
 const FADE: usize = 5;
-/// The fade on both sides of an added silence, in milliseconds: a hard cut in the end of an `s` is heard as a `t`.
+/// The fade in after an added silence, in milliseconds.
 const JOIN: usize = 10;
+/// The fade out before an added silence, in milliseconds: the end of `hill`, `one`, `miss` rings on into the stop, a short fade
+/// is heard as a hard stop (`t`, `th`). A longer one lets the word die away.
+const OUT: usize = 40;
 
 /// One sentence: its block, the text of the block and its bytes in that text.
 #[derive(Clone, Copy)]
@@ -466,16 +469,19 @@ fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps
     (out, marks, timed)
 }
 
-/// Fades a piece of sound in, out, or both, where silence was put next to it.
+/// Fades a piece of sound in (`JOIN`), out (`OUT`, a curve that is soft at both ends), or both, where silence was put next to it.
 fn soften(part: &mut [f32], head: bool, tail: bool) {
-    let n = (RATE * JOIN / 1000).min(part.len());
     let len = part.len();
-    for i in 0..n {
-        let gain = i as f32 / n as f32;
-        if head {
-            part[i] *= gain;
+    if head {
+        let n = (RATE * JOIN / 1000).min(len);
+        for i in 0..n {
+            part[i] *= i as f32 / n as f32;
         }
-        if tail {
+    }
+    if tail {
+        let n = (RATE * OUT / 1000).min(len);
+        for i in 0..n {
+            let gain = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / n as f32).cos();
             part[len - 1 - i] *= gain;
         }
     }

@@ -14,7 +14,10 @@ use eframe::egui;
 
 /// Defaults of the old html (`DEF`): size 28, width 960 (text column 904), text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
 const BODY_SIZE: f32 = 28.0;
-const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
+/// Page zoom limits as body text size: 8 px = 29 %, 84 px = 300 %.
+const SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=84.0;
+/// How long the zoom percentage stays on screen after the last zoom step.
+const ZOOM_SHOWN: Duration = Duration::from_millis(1200);
 /// Space above and below the line between chapters (html `.ch` padding).
 const CHAPTER_END: f32 = 240.0;
 const CHAPTER_HEAD: f32 = 260.0;
@@ -41,6 +44,8 @@ struct App {
     cjk_loaded: bool,
     /// Page zoom (Ctrl + wheel), stored as the body text size before rounding.
     size: f32,
+    /// Last zoom step; the percentage is shown for `ZOOM_SHOWN` after it.
+    zoom_shown: Option<Instant>,
     /// First block on screen.
     top: usize,
     /// Block to bring back to the top after a re-layout.
@@ -166,6 +171,7 @@ impl eframe::App for App {
         }
         let zoom = ui.input(|i| i.zoom_delta());
         if zoom != 1.0 && self.book.is_some() {
+            self.zoom_shown = Some(Instant::now());
             let before = self.size.round();
             self.size = (self.size * zoom).clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end());
             if self.size.round() != before {
@@ -195,14 +201,14 @@ impl eframe::App for App {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
-                // Fixed column width as in the html; Ctrl + wheel changes the text size only.
-                let width = WIDTH.min(ui.available_width());
+                // Page zoom: the column grows and shrinks with the text, never wider than the window.
+                let body = self.size.round();
+                let width = (WIDTH * body / BODY_SIZE).min(ui.available_width());
                 if (width - self.width).abs() > 0.5 {
                     self.width = width;
                     self.heights.fill(0.0);
                     self.restore = Some(self.top);
                 }
-                let body = self.size.round();
                 let restore = self.restore.take();
                 let margin = (ui.available_width() - width) / 2.0;
                 ui.horizontal_top(|ui| {
@@ -219,6 +225,24 @@ impl eframe::App for App {
                 });
             });
             self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
+            // Zoom percentage, top right, left of the scroll bar.
+            if let Some(since) = self.zoom_shown {
+                let left = ZOOM_SHOWN.saturating_sub(since.elapsed());
+                if left.is_zero() {
+                    self.zoom_shown = None;
+                } else {
+                    let colors = theme::colors(TEXT_PCT, BACK_PCT);
+                    let text = format!("{}%", (self.size.round() / BODY_SIZE * 100.0).round());
+                    let painter = ui.painter();
+                    let galley = painter.layout_no_wrap(text, egui::FontId::proportional(20.0), colors.fg);
+                    let pad = egui::vec2(10.0, 5.0);
+                    let at = out.inner_rect.right_top() + egui::vec2(-(scroll::BAR_WIDTH + 12.0) - galley.size().x - 2.0 * pad.x, 12.0);
+                    let rect = egui::Rect::from_min_size(at, galley.size() + 2.0 * pad);
+                    painter.rect_filled(rect, 6.0, colors.ui);
+                    painter.galley(rect.min + pad, galley, colors.fg);
+                    ui.ctx().request_repaint_after(left);
+                }
+            }
         });
     }
 }

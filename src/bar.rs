@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use crate::icons::{self, Icons};
+use crate::look;
 use crate::theme::{self, Colors};
 use crate::widgets;
 
@@ -28,6 +29,7 @@ pub enum Press {
     Recents,
     Search,
     Display,
+    Theme,
 }
 
 /// What the bookmark button shows for a moment after a press.
@@ -48,6 +50,8 @@ pub struct State<'a> {
     pub recents_open: bool,
     pub search_open: bool,
     pub display_open: bool,
+    /// Index of the current theme (`look::THEMES`).
+    pub theme: usize,
     pub has_recents: bool,
     /// The bookmark button shows the result of the last press.
     pub flash: Option<Flash>,
@@ -102,7 +106,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 out.press = Some(Press::Open);
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`).
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + 2.0 * icons::BOX + if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + if state.has_recents { icons::BOX + GAP } else { 0.0 };
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -120,7 +124,17 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 let shown = state.left.map_or_else(|| format!("{p}%"), |m| format!("{m} min \u{b7} {p}%"));
                 ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, shown, widgets::font(13.0 * theme::ZOOM), ink);
             }
-            ui.add_space(TO_SEARCH);
+            // html `#pct` margin 8, then the theme button (`#qt`), then the margin of the search button.
+            ui.add_space(PERCENT_GAP);
+            let (shape, now, next) = (
+                [&icons.theme_dark, &icons.theme_normal, &icons.theme_bright][state.theme.min(2)],
+                look::THEMES[state.theme.min(2)].0,
+                look::THEMES[(state.theme + 1) % 3].0,
+            );
+            if icons::button(ui, shape, &format!("Theme: {now} (click to change; next: {next})"), false, None, colors).clicked() {
+                out.press = Some(Press::Theme);
+            }
+            ui.add_space(SEARCH_MARGIN);
             let search = icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors);
             out.search = Some(search.rect);
             let x = search.rect.left() - HAIRLINE;

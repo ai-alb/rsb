@@ -529,7 +529,7 @@ impl eframe::App for App {
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -735,6 +735,11 @@ impl eframe::App for App {
             }
             Some(bar::Press::Recents) => self.toggle_recents(),
             Some(bar::Press::Search) => self.toggle_search(),
+            // Dark, Normal, Bright, Dark (html `qth`).
+            Some(bar::Press::Theme) => {
+                look::set_theme((look::theme() + 1) % look::THEMES.len());
+                theme::apply(ui.ctx());
+            }
             // The display button always closes the search first (html `#bs` click).
             Some(bar::Press::Display) => {
                 self.search.close();

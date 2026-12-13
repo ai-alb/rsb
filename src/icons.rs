@@ -14,6 +14,10 @@ pub struct Icons {
     pub open: egui::TextureHandle,
     pub find: egui::TextureHandle,
     pub display: egui::TextureHandle,
+    /// The theme button shows the current theme: dark, normal, bright.
+    pub theme_dark: egui::TextureHandle,
+    pub theme_normal: egui::TextureHandle,
+    pub theme_bright: egui::TextureHandle,
     pub recent: egui::TextureHandle,
     /// Shown on the bookmark button after a press: bookmark added (solid) / not saved.
     pub bookmark_solid: egui::TextureHandle,
@@ -50,6 +54,9 @@ impl Icons {
             open: icon!(ctx, "open"),
             find: icon!(ctx, "find"),
             display: icon!(ctx, "display"),
+            theme_dark: icon!(ctx, "theme_dark"),
+            theme_normal: icon!(ctx, "theme_normal"),
+            theme_bright: icon!(ctx, "theme_bright"),
             recent: icon!(ctx, "recent"),
             bookmark_solid: icon!(ctx, "bookmark_solid"),
             err: icon!(ctx, "err"),

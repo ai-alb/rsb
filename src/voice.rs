@@ -271,7 +271,7 @@ fn perform(
 ) -> Result<(), String> {
     let gone = || "the voice engine stopped".to_owned();
     // The sentence to read from, and the one that is heard.
-    let (mut at, mut now) = (0, 0);
+    let (mut at, mut now): (usize, usize) = (0, 0);
     // The call that starts at `at`, the one made ahead, and the start of the one that is being made.
     let (mut chunk, mut next): (Option<Chunk>, Option<Chunk>) = (None, None);
     let mut asked: Option<usize> = None;

@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, Stroke};
 
+use crate::blank;
 use crate::display::{self, BORDER, NAME_GAP, RADIUS, TEXT};
 use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
@@ -178,7 +179,7 @@ impl App {
             if book.partial {
                 self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
             } else {
-                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, b.text.clone())).collect();
+                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
                 self.voice.book = self.path.clone();
                 self.voice.start(ctx, blocks, self.top, None);
             }
@@ -194,7 +195,7 @@ impl App {
             if book.partial {
                 self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
             } else {
-                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, b.text.clone())).collect();
+                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
                 self.voice.book = self.path.clone();
                 self.voice.start(ctx, blocks, block, Some(byte));
             }

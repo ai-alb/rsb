@@ -2,6 +2,7 @@
 
 mod actions;
 mod bar;
+mod blank;
 mod contents;
 mod css;
 mod chunks;

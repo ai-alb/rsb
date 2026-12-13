@@ -76,6 +76,8 @@ impl Display {
         let area = egui::Area::new(egui::Id::unique("display panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - 2.0 * (pad + BORDER));
+                // An `Area` starts 600 x 400 and later keeps its last size: the scroll area must be told the room (egui `ScrollArea` height = min(available, `max_height`)).
+                ui.set_max_height(room);
                 ui.style_mut().override_font_id = Some(widgets::font(TEXT));
                 ui.spacing_mut().button_padding = egui::vec2(8.0 * theme::ZOOM, 5.0 * theme::ZOOM);
                 // Boxes and buttons take the book background, sliders the accent colour (html `--bg`, `accent-color`).
@@ -213,7 +215,7 @@ fn slider(ui: &mut egui::Ui, width: f32, value: &mut f32, range: &RangeInclusive
 
 /// A number box drawn like the html one: book background, 1 px border, accent border on hover. Typing sets the value.
 fn number_box(ui: &mut egui::Ui, name: &str, value: &mut f32, range: &RangeInclusive<f32>, step: f64, colors: &Colors) {
-    let id = ui.id().with(("number box", name));
+    let id = ui.scope_id().with(("number box", name));
     let focused = ui.ctx().memory(|m| m.has_focus(id));
     let mut text = if focused { ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| shown(*value, step)) } else { shown(*value, step) };
     let pad_x = (6.0 * theme::ZOOM).round();

@@ -108,6 +108,7 @@ impl Panel {
             frame.show(ui, |ui| {
                 ui.set_width(width - 2.0 * POPUP_PAD - 2.0);
                 let room = (screen.bottom() - top - 30.0).max(80.0);
+                ui.set_max_height(room);
                 egui::ScrollArea::vertical().id_salt("recents list").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     action = self.rows(ui, icons, colors, theme::ZOOM, colors.border, current);

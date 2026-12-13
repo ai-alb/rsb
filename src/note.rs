@@ -379,6 +379,7 @@ impl Preview {
         let area = egui::Area::new(egui::Id::unique(("footnote preview", self.serial))).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width - pad_x);
+                ui.set_max_height(inner);
                 egui::ScrollArea::vertical().id_salt(serial).max_height(inner).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = gap;
                     for galley in galleys {

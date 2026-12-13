@@ -553,6 +553,13 @@ impl eframe::App for App {
                 self.display.open = false;
             }
         }
+        // A press outside the search closes it; its own button toggles it (user 2026-12-13, html has none).
+        if self.search.open {
+            let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+            if at.is_some_and(|p| !self.search.contains(p) && !top_bar.search.is_some_and(|r| r.contains(p))) {
+                self.search.close();
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());

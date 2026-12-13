@@ -64,6 +64,8 @@ pub struct Out {
     pub contents: Option<egui::Rect>,
     /// Where the display settings button is.
     pub display: Option<egui::Rect>,
+    /// Where the search button is.
+    pub search: Option<egui::Rect>,
 }
 
 pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Out {
@@ -110,6 +112,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             }
             ui.add_space(TO_SEARCH);
             let search = icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors);
+            out.search = Some(search.rect);
             let x = search.rect.left() - HAIRLINE;
             ui.painter().vline(x, egui::Rangef::new(search.rect.top() + HAIRLINE, search.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
             if search.clicked() {

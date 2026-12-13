@@ -149,6 +149,11 @@ impl Search {
         *self = Search::default();
     }
 
+    /// The point is on the panel as last drawn.
+    pub fn contains(&self, at: egui::Pos2) -> bool {
+        self.rect.is_some_and(|r| r.contains(at))
+    }
+
     /// The pointer is on the panel: the wheel belongs to it, not to the book.
     pub fn hovered(&self, ctx: &egui::Context) -> bool {
         self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))

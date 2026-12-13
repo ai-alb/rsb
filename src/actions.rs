@@ -143,6 +143,7 @@ impl App {
             self.history.remove(0);
         }
         self.history.push(self.top);
+        self.voice.give_way();
         self.jump(ctx, block);
     }
 

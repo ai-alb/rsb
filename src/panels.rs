@@ -101,6 +101,7 @@ impl App {
     /// The search asked to show a hit: Back keeps the place the search started from.
     pub fn search_action(&mut self, ctx: &egui::Context, action: search::Action) {
         let search::Action::Goto { block, push } = action;
+        self.voice.give_way();
         if push {
             self.go(ctx, block);
         } else {

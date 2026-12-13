@@ -119,6 +119,8 @@ pub struct Voice {
     pub book: Option<String>,
     /// Sentences already handed out by `controls`.
     seen: usize,
+    /// A jump ended the reading: the next plain click on a word starts it there (html `TTS.armed`).
+    pub armed: bool,
 }
 
 impl Voice {
@@ -158,6 +160,15 @@ impl Voice {
     pub fn stop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
         self.job = None;
+        self.armed = false;
+    }
+
+    /// The view is about to jump elsewhere (html `ttsYield`): reading stops, or following it would pull the view back.
+    pub fn give_way(&mut self) {
+        if self.busy() {
+            self.stop();
+            self.armed = true;
+        }
     }
 
     /// Reads `blocks` (block number, text) on its own thread, from block `top`, or from the word at byte `byte` of it.

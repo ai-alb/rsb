@@ -114,6 +114,7 @@ impl eframe::App for App {
         if back && !self.on_shelf() {
             if let Some(block) = self.history.pop() {
                 let ctx = ui.ctx().clone();
+                self.voice.give_way();
                 self.jump(&ctx, block);
             }
         }
@@ -395,7 +396,7 @@ impl eframe::App for App {
             theme::apply(ui.ctx());
         }
         // Another book: the reading ends.
-        if self.voice.busy() && self.voice.book != self.path {
+        if (self.voice.busy() || self.voice.armed) && self.voice.book != self.path {
             self.voice.stop();
         }
         if !self.voice.busy() {

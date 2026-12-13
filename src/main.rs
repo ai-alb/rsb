@@ -111,6 +111,8 @@ struct App {
     /// A bookmark press waits for its database write: 0 = show the icon first, 1 = write now.
     bookmark_todo: Option<u8>,
     icons: Option<icons::Icons>,
+    /// The book font was changed: egui has it from the next frame, so the blocks are measured then.
+    fonts_new: bool,
 }
 
 /// What the pointer did to the text this frame.
@@ -137,7 +139,7 @@ impl App {
         match result {
             Ok(book) => {
                 if !self.cjk_loaded && (fonts::needs_cjk(&book.title) || book.blocks.iter().any(|b| fonts::needs_cjk(&b.text))) {
-                    self.cjk_loaded = fonts::load(ctx, true);
+                    self.cjk_loaded = fonts::load(ctx, true, look::font());
                 }
                 let title = if book.title.is_empty() { "rsbk".to_owned() } else { format!("{} - rsbk", book.title) };
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -513,7 +515,14 @@ impl eframe::App for App {
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);
         let changed = self.display.show(ui.ctx(), top_bar.bottom, &mut self.size, &mut self.sidebar.width, &colors);
-        if changed.layout {
+        if changed.font {
+            self.cjk_loaded = fonts::load(ui.ctx(), self.cjk_loaded, look::font());
+            self.fonts_new = true;
+            ui.ctx().request_repaint();
+        }
+        if changed.layout || (self.fonts_new && !changed.font) {
+            // A new font is measured in the frame after it was loaded.
+            self.fonts_new = changed.font;
             // The reading place stays (html `change`).
             self.heights.fill(0.0);
             self.restore = Some(self.top);
@@ -700,7 +709,7 @@ fn main() -> eframe::Result {
                 o.input_options.scroll_zoom_speed = 1.0 / 600.0;
             });
             cc.egui_ctx.all_styles_mut(|s| s.spacing.scroll.bar_width = scroll::BAR_WIDTH);
-            fonts::load(&cc.egui_ctx, false);
+            fonts::load(&cc.egui_ctx, false, 0);
             theme::apply(&cc.egui_ctx);
             let mut app = App { size: START_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };
             match db::Db::open() {
@@ -708,6 +717,9 @@ fn main() -> eframe::Result {
                 Err(e) => app.message = Some((format!("Cannot open the database: {e}"), Instant::now())),
             }
             app.load_settings();
+            if look::font() != 0 {
+                fonts::load(&cc.egui_ctx, false, look::font());
+            }
             app.refresh_recents();
             // "Open with" / file dragged onto the exe; else the start page.
             if let Some(path) = std::env::args_os().nth(1) {

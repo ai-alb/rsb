@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use eframe::egui::{self, Color32, Stroke};
 
 use crate::theme::{self, Colors};
-use crate::{look, widgets, START_SIZE};
+use crate::{fonts, look, widgets, START_SIZE};
 
 /// Panel width (html 330), zoomed, and its padding (html 14), border (html `border-width` 2) and zoomed text size (html 14).
 const WIDTH: f32 = 330.0 * theme::ZOOM;
@@ -30,6 +30,8 @@ pub struct Changed {
     pub layout: bool,
     /// Brightness: the interface colours are set again.
     pub colors: bool,
+    /// The book font: new fonts are loaded.
+    pub font: bool,
 }
 
 #[derive(Default)]
@@ -94,6 +96,16 @@ impl Display {
                     split(ui, colors, true);
                     row(ui, "Paragraph spacing", &mut values[look::PARAGRAPH], look::range(look::PARAGRAPH), 0.1, " em");
                     split(ui, colors, true);
+                    ui.label(egui::RichText::new("Font").font(widgets::bold(TEXT)));
+                    ui.add_space(NAME_GAP);
+                    let mut font = look::font();
+                    egui::ComboBox::from_id_salt("font").selected_text(fonts::NAMES[font]).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                        for (i, name) in fonts::NAMES.iter().enumerate() {
+                            ui.selectable_value(&mut font, i, *name);
+                        }
+                    });
+                    values[look::FONT] = font as f32;
+                    split(ui, colors, true);
                     ui.label(egui::RichText::new("Alignment").font(widgets::bold(TEXT)));
                     ui.add_space(NAME_GAP);
                     let mut align = look::align();
@@ -131,6 +143,7 @@ impl Display {
         Changed {
             layout: (*size - size_before).abs() > f32::EPSILON || differs(look::WIDTH) || differs(look::LINE) || differs(look::PARAGRAPH),
             colors: differs(look::TEXT) || differs(look::BACK),
+            font: differs(look::FONT),
         }
     }
 }

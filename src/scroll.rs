@@ -8,8 +8,8 @@ use eframe::egui;
 pub const WHEEL_STEP: f32 = 120.0;
 /// Scroll bar width when hovered; the fast wheel zone starts at its left edge.
 pub const BAR_WIDTH: f32 = 16.0;
-/// Share of the remaining distance closed per second: softer than SumatraPDF's 15 (95 % in 0.33 s, not 0.2 s).
-const RATE: f32 = 9.0;
+/// Share of the remaining distance closed per second: much softer than SumatraPDF's 15 (95 % in 0.5 s, not 0.2 s).
+const RATE: f32 = 6.0;
 /// The glide ends when this close to the target.
 const SNAP: f32 = 0.5;
 

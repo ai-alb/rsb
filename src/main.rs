@@ -341,6 +341,10 @@ impl App {
             self.message = Some(("Open a book first.".to_owned(), Instant::now()));
         } else {
             self.search.toggle();
+            // Opening the search hides the display settings (html `openSearch`).
+            if self.search.open {
+                self.display.open = false;
+            }
         }
     }
 
@@ -448,6 +452,9 @@ impl eframe::App for App {
         // /: search. N / Shift+N: next / previous hit while the panel is open.
         if !typing && ui.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.command && !i.modifiers.alt) {
             self.search.open_panel_if(self.book.is_some());
+            if self.search.open {
+                self.display.open = false;
+            }
         }
         let mut found = None;
         if !typing && self.search.open {
@@ -536,6 +543,14 @@ impl eframe::App for App {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
             if at.is_some_and(|p| !self.recents.popup_rect.is_some_and(|r| r.contains(p)) && !top_bar.recents.is_some_and(|r| r.contains(p))) {
                 self.show_recents = false;
+            }
+        }
+        // A press outside the display settings closes them (html `mousedown`); its own button toggles them.
+        // A press while a list of the panel is open belongs to that list.
+        if self.display.open && !egui::Popup::is_any_open(ui.ctx()) {
+            let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+            if at.is_some_and(|p| !self.display.contains(p) && !top_bar.display.is_some_and(|r| r.contains(p))) {
+                self.display.open = false;
             }
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -657,7 +672,11 @@ impl eframe::App for App {
             }
             Some(bar::Press::Recents) => self.toggle_recents(),
             Some(bar::Press::Search) => self.toggle_search(),
-            Some(bar::Press::Display) => self.display.open = !self.display.open,
+            // The display button always closes the search first (html `#bs` click).
+            Some(bar::Press::Display) => {
+                self.search.close();
+                self.display.open = !self.display.open;
+            }
             None => {}
         }
         if let Some(action) = found {

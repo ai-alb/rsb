@@ -47,6 +47,11 @@ impl Display {
         self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }
 
+    /// The point is on the panel as last drawn.
+    pub fn contains(&self, at: egui::Pos2) -> bool {
+        self.rect.is_some_and(|r| r.contains(at))
+    }
+
     /// Shows the panel from `from` (lower edge of the bar) downwards. `size`: text size. `panel_width`: contents panel width.
     pub fn show(&mut self, ctx: &egui::Context, from: f32, size: &mut f32, panel_width: &mut Option<f32>, colors: &Colors) -> Changed {
         if !self.open {

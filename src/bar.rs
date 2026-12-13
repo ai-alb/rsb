@@ -62,6 +62,8 @@ pub struct Out {
     pub recents: Option<egui::Rect>,
     /// Where the contents button is.
     pub contents: Option<egui::Rect>,
+    /// Where the display settings button is.
+    pub display: Option<egui::Rect>,
 }
 
 pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Out {
@@ -113,7 +115,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             if search.clicked() {
                 out.press = Some(Press::Search);
             }
-            if icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors).clicked() {
+            let display = icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors);
+            out.display = Some(display.rect);
+            if display.clicked() {
                 out.press = Some(Press::Display);
             }
             if state.has_recents {

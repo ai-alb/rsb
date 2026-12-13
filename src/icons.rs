@@ -14,8 +14,8 @@ pub struct Icons {
     pub open: egui::TextureHandle,
     pub find: egui::TextureHandle,
     pub recent: egui::TextureHandle,
-    /// Shown on the bookmark button after a press: done / not done.
-    pub ok: egui::TextureHandle,
+    /// Shown on the bookmark button after a press: bookmark added (solid) / not saved.
+    pub bookmark_solid: egui::TextureHandle,
     pub err: egui::TextureHandle,
     /// The cross of the close box.
     pub close: egui::TextureHandle,
@@ -49,7 +49,7 @@ impl Icons {
             open: icon!(ctx, "open"),
             find: icon!(ctx, "find"),
             recent: icon!(ctx, "recent"),
-            ok: icon!(ctx, "ok"),
+            bookmark_solid: icon!(ctx, "bookmark_solid"),
             err: icon!(ctx, "err"),
             close: icon!(ctx, "x"),
         }

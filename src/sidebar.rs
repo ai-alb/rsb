@@ -26,6 +26,8 @@ const EDGE_AFTER: Duration = Duration::from_millis(60);
 const BUTTON_AFTER: Duration = Duration::from_millis(120);
 const LEAVE_AFTER: Duration = Duration::from_millis(250);
 const SLACK: f32 = 14.0;
+/// The bookmarks panel pops up after a bookmark press and hides again after this long.
+const POP_SHOWN: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Tab {
@@ -65,13 +67,38 @@ pub struct Sidebar {
     on_button: bool,
     /// When the pointer left the peeking panel.
     leave: Option<Instant>,
+    /// Open by a bookmark press only: when it opened. It hides after `POP_SHOWN`, unless the user clicks in it or presses T.
+    pop: Option<Instant>,
 }
 
 impl Sidebar {
     pub fn toggle(&mut self) {
+        // T while the panel pops up: keep it open.
+        if self.pop.take().is_some() {
+            return;
+        }
         self.open = !self.open;
         self.center = self.open;
         self.peek = false;
+    }
+
+    /// A bookmark was added or removed: shows the Bookmarks tab. A closed panel hides again after `POP_SHOWN`.
+    pub fn pop_bookmarks(&mut self) {
+        self.tab = Tab::Bookmarks;
+        self.confirm = false;
+        if !self.open {
+            self.open = true;
+            self.peek = false;
+            self.center = false;
+            self.pop = Some(Instant::now());
+        } else if self.pop.is_some() {
+            self.pop = Some(Instant::now());
+        }
+    }
+
+    /// The panel is up for a moment after a bookmark press.
+    pub fn popping(&self) -> bool {
+        self.pop.is_some()
     }
 
     /// Once per frame, before the panel is drawn (html hover peek). `button`: where the contents button is.
@@ -83,6 +110,7 @@ impl Sidebar {
         if !self.open {
             self.peek = false;
             self.leave = None;
+            self.pop = None;
             let edge = pointer.is_some_and(|p| p.x <= ctx.content_rect().left() + EDGE);
             let after = if on_button {
                 Some(BUTTON_AFTER)
@@ -114,6 +142,20 @@ impl Sidebar {
             return;
         }
         self.wait = None;
+        if let Some(at) = self.pop {
+            let rest = POP_SHOWN.saturating_sub(at.elapsed());
+            if pressed && pointer.is_some_and(|p| self.rect.is_some_and(|r| r.contains(p))) {
+                // A click in the panel keeps it open.
+                self.pop = None;
+            } else if rest.is_zero() {
+                self.pop = None;
+                self.open = false;
+                return;
+            } else {
+                ctx.request_repaint_after(rest);
+                return;
+            }
+        }
         if !self.peek {
             self.leave = None;
             return;

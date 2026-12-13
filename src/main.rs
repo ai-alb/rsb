@@ -30,6 +30,8 @@ use eframe::egui;
 
 /// Defaults of the old html (`DEF`): size 28, width 960 (text column 904), text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
 const BODY_SIZE: f32 = 28.0;
+/// Text size at the start (user 2026-12-13: html default 28 looked small). Zoom percent still counts from `BODY_SIZE`.
+const START_SIZE: f32 = 34.0;
 /// Page zoom limits as body text size: 8 px = 29 %, 84 px = 300 %.
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=84.0;
 /// How long the zoom percentage stays on screen after the last zoom step.
@@ -51,7 +53,7 @@ const HISTORY: usize = 100;
 /// Frames a jump target is held at the top while the blocks above it are measured.
 const SETTLE: u8 = 2;
 /// How long the bookmark button shows its result.
-const FLASH: Duration = Duration::from_millis(1200);
+const FLASH: Duration = Duration::from_millis(500);
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 /// Shortest time between frames that only follow the moving mouse (about 30 a second).
 const MOVE_FRAME: Duration = Duration::from_millis(33);
@@ -107,8 +109,8 @@ struct App {
     /// Hand-made settings as last written.
     stored: settings::Stored,
     /// Result of the last bookmark press, shown on the bar button for `FLASH`.
-    flash: Option<(Instant, bool)>,
-    /// A bookmark press waits for its database write: 0 = show the tick first, 1 = write now.
+    flash: Option<(Instant, bar::Flash)>,
+    /// A bookmark press waits for its database write: 0 = show the icon first, 1 = write now.
     bookmark_todo: Option<u8>,
     icons: Option<icons::Icons>,
 }
@@ -273,12 +275,17 @@ impl App {
         }
     }
 
-    /// A press on the bookmark: the tick shows at once, the database write follows two frames later (the write is slow).
+    /// A press on the bookmark: the icon and the bookmarks panel show at once, the database write follows two frames
+    /// later (the write is slow).
     fn toggle_bookmark(&mut self, ctx: &egui::Context) {
-        if self.book.is_none() || self.bookmark_todo.is_some() {
+        let Some(book) = &self.book else { return };
+        if self.bookmark_todo.is_some() {
             return;
         }
-        self.flash = Some((Instant::now(), true));
+        let (chapter, block) = position(book, self.top);
+        let held = self.bookmarks.iter().any(|m| m.chapter == chapter && m.block == block);
+        self.flash = Some((Instant::now(), if held { bar::Flash::Removed } else { bar::Flash::Added }));
+        self.sidebar.pop_bookmarks();
         self.bookmark_todo = Some(0);
         ctx.request_repaint();
     }
@@ -290,12 +297,13 @@ impl App {
         let title = sidebar::Sidebar::current(book, self.top).map_or_else(|| format!("Chapter {}", chapter + 1), |i| book.toc[i].title.clone());
         let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
         let added = db.toggle_bookmark(path, chapter, block, &title, &marks::snippet(book, self.top), percent as i64);
-        // The tick keeps its start time.
+        // The icon keeps its start time.
         let at = self.flash.map_or_else(Instant::now, |(at, _)| at);
         match added {
-            Ok(done) => self.flash = Some((at, done)),
+            Ok(true) => {}
+            Ok(false) => self.flash = Some((at, bar::Flash::Failed)),
             Err(e) => {
-                self.flash = Some((at, false));
+                self.flash = Some((at, bar::Flash::Failed));
                 self.message = Some((format!("Cannot save the bookmark: {e}"), Instant::now()));
             }
         }
@@ -452,7 +460,7 @@ impl eframe::App for App {
             let ctx = ui.ctx().clone();
             self.toggle_bookmark(&ctx);
         }
-        // The tick was drawn: now the write.
+        // The icon was drawn: now the write.
         match self.bookmark_todo {
             Some(0) => {
                 self.bookmark_todo = Some(1);
@@ -467,7 +475,7 @@ impl eframe::App for App {
         // The bookmark button shows its result for a moment.
         let flash = self.flash.and_then(|(at, ok)| (at.elapsed() < FLASH).then_some(ok));
         match flash {
-            // Frame after frame until it ends: one timed repaint was lost, the tick stayed until the pointer moved.
+            // Frame after frame until it ends: one timed repaint was lost, the icon stayed until the pointer moved.
             Some(_) => ui.ctx().request_repaint(),
             None => self.flash = None,
         }
@@ -500,7 +508,7 @@ impl eframe::App for App {
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, search_open: self.search.open, has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, has_recents: !self.recents.list.is_empty(), flash };
         let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
         let pressed = top_bar.press;
         self.sidebar.hover(ui.ctx(), top_bar.contents);
@@ -683,7 +691,7 @@ fn main() -> eframe::Result {
             cc.egui_ctx.all_styles_mut(|s| s.spacing.scroll.bar_width = scroll::BAR_WIDTH);
             fonts::load(&cc.egui_ctx, false);
             theme::apply(&cc.egui_ctx);
-            let mut app = App { size: BODY_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };
+            let mut app = App { size: START_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };
             match db::Db::open() {
                 Ok(db) => app.db = Some(db),
                 Err(e) => app.message = Some((format!("Cannot open the database: {e}"), Instant::now())),

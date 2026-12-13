@@ -22,6 +22,14 @@ pub enum Press {
     Search,
 }
 
+/// What the bookmark button shows for a moment after a press.
+#[derive(Clone, Copy)]
+pub enum Flash {
+    Added,
+    Removed,
+    Failed,
+}
+
 /// What the bar shows. `percent` is None while no book is open.
 pub struct State<'a> {
     pub title: &'a str,
@@ -32,8 +40,8 @@ pub struct State<'a> {
     pub recents_open: bool,
     pub search_open: bool,
     pub has_recents: bool,
-    /// The bookmark button shows the result of the last press: Some(true) added, Some(false) not added.
-    pub flash: Option<bool>,
+    /// The bookmark button shows the result of the last press.
+    pub flash: Option<Flash>,
 }
 
 #[derive(Default)]
@@ -59,8 +67,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
                 out.press = Some(Press::Contents);
             }
             let (icon, ink) = match state.flash {
-                Some(true) => (&icons.ok, Some(theme::ACCENT)),
-                Some(false) => (&icons.err, Some(theme::RED)),
+                Some(Flash::Added) => (&icons.bookmark_solid, Some(theme::ACCENT)),
+                Some(Flash::Removed) => (&icons.bookmark, Some(theme::ACCENT)),
+                Some(Flash::Failed) => (&icons.err, Some(theme::RED)),
                 None => (&icons.bookmark, None),
             };
             if icons::button(ui, icon, "Bookmark here, press again to remove (M)", false, ink, colors).clicked() {

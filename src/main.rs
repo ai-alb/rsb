@@ -127,7 +127,31 @@ impl App {
     }
 }
 
-/// Lays out only the blocks near the screen; the others reserve their height.
+/// Text size of a block: headings are a third larger.
+fn text_size(block: &epub::Block, body: f32) -> f32 {
+    if block.heading {
+        (body * 4.0 / 3.0).round()
+    } else {
+        body
+    }
+}
+
+/// Height of a block as the layout uses it: picture size, measured height, or a guess from the text length.
+fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32, width: f32) -> f32 {
+    if let Some(n) = block.picture {
+        let p = &book.pictures[n];
+        let w = (p.width as f32 * body / BODY_SIZE).min(width);
+        p.height as f32 * w / p.width as f32
+    } else if measured > 0.0 {
+        measured
+    } else {
+        let size = text_size(block, body);
+        let per_line = (width / (size * 0.5)).max(1.0);
+        (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
+    }
+}
+
+/// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
 /// Returns the first block on screen.
 fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, click: &mut Option<usize>) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
@@ -139,22 +163,51 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
     let zoom = body / BODY_SIZE;
     let mut first = None;
     let mut used = HashSet::new();
-    for (i, (block, height)) in book.blocks.iter().zip(heights.iter_mut()).enumerate() {
-        let size = if block.heading { (body * 4.0 / 3.0).round() } else { body };
+    let spacing = ui.spacing().item_spacing.y;
+    let origin = ui.cursor().top();
+    let left = ui.cursor().left();
+    // Extra height a chapter start adds: two spaces and the line, each followed by the item spacing.
+    let chapter_gap = CHAPTER_END + 1.0 + CHAPTER_HEAD + 2.0 * spacing;
+    let count = book.blocks.len();
+    // Blocks `lo..hi` are near the window. `before`: height of everything above `lo`, `after`: of everything above `hi`, `y`: of all blocks.
+    let (mut lo, mut hi) = (None, count);
+    let (mut before, mut after, mut y, mut last_y) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let mut far_restore = None;
+    for (i, (block, &height)) in book.blocks.iter().zip(heights.iter()).enumerate() {
+        let gap = if block.chapter_start && i > 0 { chapter_gap } else { 0.0 };
+        let h = guess_height(book, block, height, body, width);
+        let top = origin + y + gap;
+        if lo.is_none() && top + h > clip.top() - NEAR {
+            lo = Some(i);
+            before = y;
+        }
+        if lo.is_some() && hi == count && top >= clip.bottom() + NEAR {
+            hi = i;
+            after = y;
+        }
+        if restore == Some(i) {
+            far_restore = Some(egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, h)));
+        }
+        last_y = y;
+        y += gap + h + spacing;
+    }
+    let lo = lo.unwrap_or_else(|| {
+        before = last_y;
+        count.saturating_sub(1)
+    });
+    if lo > 0 {
+        ui.allocate_space(egui::vec2(width, (before - spacing).max(0.0)));
+    }
+    for (k, (block, height)) in book.blocks[lo..hi].iter().zip(heights[lo..hi].iter_mut()).enumerate() {
+        let i = lo + k;
+        let size = text_size(block, body);
         // Pictures: natural size times zoom, never wider than the column.
         let shown = block.picture.map(|n| {
             let p = &book.pictures[n];
             let w = (p.width as f32 * zoom).min(width);
             (n, egui::vec2(w, p.height as f32 * w / p.width as f32))
         });
-        let guess = if let Some((_, s)) = shown {
-            s.y
-        } else if *height > 0.0 {
-            *height
-        } else {
-            let per_line = (width / (size * 0.5)).max(1.0);
-            (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
-        };
+        let guess = guess_height(book, block, *height, body, width);
         if block.chapter_start && i > 0 {
             ui.add_space(CHAPTER_END);
             let left = ui.cursor().left();
@@ -212,10 +265,19 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
             ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
     }
+    if hi < count {
+        ui.allocate_space(egui::vec2(width, (y - after - spacing).max(0.0)));
+    }
+    // A jump target far from the window was not laid out: scroll to where it is reserved.
+    if let (Some(rect), Some(r)) = (far_restore, restore) {
+        if r < lo || r >= hi {
+            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
     if textures.len() > TEXTURE_KEEP {
         textures.retain(|n, _| used.contains(n));
     }
-    first.unwrap_or(0)
+    first.unwrap_or(lo)
 }
 
 impl eframe::App for App {

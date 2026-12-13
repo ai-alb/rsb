@@ -204,7 +204,7 @@ impl App {
     fn follow(&mut self, ctx: &egui::Context, link: usize) {
         let Some(book) = &self.book else { return };
         match book.links.get(link) {
-            Some(epub::Link::Block(block)) => {
+            Some(epub::Link::Block(block, _)) => {
                 let block = *block;
                 if self.history.len() >= HISTORY {
                     self.history.remove(0);

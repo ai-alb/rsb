@@ -7,6 +7,7 @@ use eframe::egui;
 
 use crate::css::Raise;
 use crate::epub::{Block, Book, Link, Span};
+use crate::inline;
 use crate::theme::Colors;
 
 /// The pointer counts as on a call-out up to this far (points) sideways / up-down from the number (html `FN_PX`, `FN_PY`).
@@ -32,6 +33,8 @@ const BORDER: f32 = 2.0;
 const MAX_NOTE: usize = 4000;
 /// Preview text size relative to the body text (html .82).
 const TEXT_SCALE: f32 = 0.82;
+/// Space between the paragraphs of a note, in note text sizes (html `#fnp p` margin .45em).
+const PARAGRAPH: f32 = 0.45;
 
 /// What the pointer is on: the link, the call-out rectangle on screen, and the distance from the pointer to its centre.
 pub type Hit = (usize, egui::Rect, f32);
@@ -96,7 +99,7 @@ pub fn call_out_at(book: &Book, block: &Block, galley: &egui::Galley, lead: usiz
     let mut best: Option<Hit> = None;
     for span in &block.spans {
         let Some(link) = span.link else { continue };
-        if !matches!(book.links.get(link), Some(Link::Block(_))) || !is_call_out(block, span) {
+        if !matches!(book.links.get(link), Some(Link::Block(..))) || !is_call_out(block, span) {
             continue;
         }
         let first = lead + block.text[..span.start].chars().count();
@@ -122,27 +125,68 @@ pub fn zone() -> egui::Vec2 {
     egui::vec2(ZONE_X, ZONE_Y)
 }
 
-/// The text of the note `link` points to (html `fnClean`): the target block without its back-link and the
-/// punctuation that followed the number. None: not a note (a picture, a whole section, nothing left).
-fn note_text(book: &Book, link: usize) -> Option<String> {
-    let Some(Link::Block(target)) = book.links.get(link) else { return None };
-    let block = book.blocks.get(*target)?;
-    if block.picture.is_some() || block.text.chars().count() > MAX_NOTE {
+/// The note `link` points to (html `fnClean`): every paragraph of the element it sits in, without the back-links
+/// and the punctuation that followed the number, pictures and links dropped. None: not a note (a whole section,
+/// nothing left).
+fn note_blocks(book: &Book, link: usize) -> Option<Vec<Block>> {
+    let Some(Link::Block(start, end)) = book.links.get(link) else { return None };
+    let len = book.blocks.len();
+    if *start >= len {
+        return None;
+    }
+    let range = &book.blocks[*start..(*end).max(*start + 1).min(len)];
+    // A note ends where a chapter starts.
+    let range = &range[..range.iter().skip(1).position(|b| b.chapter_start).map_or(range.len(), |n| n + 1)];
+    if range.iter().map(|b| b.text.chars().count()).sum::<usize>() > MAX_NOTE {
+        return None;
+    }
+    let mut strip = true;
+    let mut out = Vec::new();
+    for block in range {
+        if let Some(clean) = clean(book, block, strip) {
+            strip = false;
+            out.push(clean);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// One paragraph of a note. `strip`: it is the first one, so the punctuation after the removed number goes.
+fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
+    if block.picture.is_some() {
         return None;
     }
     let mut text = String::new();
-    let mut at = 0;
+    let mut spans: Vec<Span> = Vec::new();
     for span in &block.spans {
+        let part = &block.text[span.start..span.end];
         let points = span.link.is_some_and(|l| !matches!(book.links.get(l), Some(Link::Url(_))));
-        if points && is_back(&block.text[span.start..span.end]) {
-            text.push_str(&block.text[at..span.start]);
-            at = span.end;
+        if points && is_back(part) {
+            continue;
         }
+        let start = text.len();
+        text.push_str(part);
+        spans.push(Span { start, end: text.len(), link: None, style: span.style });
     }
-    text.push_str(&block.text[at..]);
-    let t = text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '.' | ')' | ']'));
-    let t = t.trim_end();
-    (!t.is_empty()).then(|| t.to_owned())
+    if strip {
+        let cut = text.len() - text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | ':' | '.' | ')' | ']')).len();
+        text.drain(..cut);
+        spans.retain_mut(|s| {
+            s.start = s.start.saturating_sub(cut);
+            s.end = s.end.saturating_sub(cut);
+            s.end > s.start
+        });
+    }
+    let keep = text.trim_end().len();
+    text.truncate(keep);
+    spans.retain_mut(|s| {
+        s.end = s.end.min(keep);
+        s.end > s.start
+    });
+    if text.is_empty() || spans.is_empty() {
+        return None;
+    }
+    Some(Block { text, spans, heading: block.heading, chapter_start: false, picture: None, align: block.align, indent: 0.0, scale: block.scale, space: 0.0 })
 }
 
 fn blend(a: egui::Color32, b: egui::Color32, share: f32) -> egui::Color32 {
@@ -159,7 +203,7 @@ pub struct Preview {
     /// When the pointer came to rest on `link`.
     since: Option<Instant>,
     /// The note; Some = open.
-    text: Option<String>,
+    text: Option<Vec<Block>>,
     /// The open preview on screen, as of last frame.
     popup: Option<egui::Rect>,
     /// The pointer left; the preview closes after the delay.
@@ -252,7 +296,7 @@ impl Preview {
             if self.text.is_none() {
                 let wait = OPEN_AFTER.saturating_sub(since.elapsed());
                 if wait.is_zero() {
-                    self.text = note_text(book, link);
+                    self.text = note_blocks(book, link);
                     if self.text.is_none() {
                         // No note behind it: not asked again until the pointer leaves.
                         self.muted = Some(link);
@@ -277,18 +321,25 @@ impl Preview {
     /// The preview window (html `fnPlace`): below the call-out, centred on it, kept inside the window; above it when
     /// there is no room below.
     fn draw(&mut self, ctx: &egui::Context, body: f32, line_height: f32, colors: &Colors) {
-        let (Some(text), Some(anchor)) = (self.text.clone(), self.anchor) else { return };
+        let (Some(blocks), Some(anchor)) = (self.text.as_ref(), self.anchor) else { return };
         let screen = ctx.content_rect();
         let width = MAX_WIDTH.min(screen.width() - 2.0 * MARGIN).max(120.0);
         let pad_x = 2.0 * (PAD_X as f32 + BORDER);
         let pad_y = 2.0 * (PAD_Y as f32 + BORDER);
         let size = (body * TEXT_SCALE).round().max(8.0);
-        let format = egui::TextFormat { font_id: egui::FontId::proportional(size), color: colors.text, line_height: Some(size * line_height), ..Default::default() };
-        let mut job = egui::text::LayoutJob::simple_format(text, format);
-        job.wrap.max_width = width - pad_x;
-        let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+        // Every paragraph of the note in its own style (italic, bold, raised), left aligned, links as plain text.
+        let gap = (size * PARAGRAPH).round();
+        let galleys: Vec<_> = blocks
+            .iter()
+            .map(|block| {
+                let (mut job, _) = inline::job(block, size, line_height, colors.text, colors.text, width - pad_x);
+                job.justify = false;
+                ctx.fonts_mut(|fonts| fonts.layout_job(job))
+            })
+            .collect();
+        let total = galleys.iter().map(|g| g.size().y).sum::<f32>() + gap * galleys.len().saturating_sub(1) as f32;
         let max_height = (screen.height() * HEIGHT_SHARE).min(MAX_HEIGHT);
-        let inner = galley.size().y.min((max_height - pad_y).max(size));
+        let inner = total.min((max_height - pad_y).max(size));
         let height = inner + pad_y;
         let x = (anchor.center().x - width / 2.0).max(screen.left() + MARGIN).min((screen.right() - width - MARGIN).max(screen.left() + MARGIN));
         let mut y = anchor.bottom() + GAP;
@@ -305,7 +356,10 @@ impl Preview {
             frame.show(ui, |ui| {
                 ui.set_width(width - pad_x);
                 egui::ScrollArea::vertical().max_height(inner).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add(egui::Label::new(galley).selectable(false));
+                    ui.spacing_mut().item_spacing.y = gap;
+                    for galley in galleys {
+                        ui.add(egui::Label::new(galley).selectable(false));
+                    }
                 });
             });
         });

@@ -24,8 +24,8 @@ pub struct Span {
 pub enum Link {
     Url(String),
     Anchor { file: String, frag: String },
-    /// Index into `Book::blocks`.
-    Block(usize),
+    /// Blocks `start..end` of `Book::blocks`: the target and, for a note, the rest of the element it sits in.
+    Block(usize, usize),
     /// Target not in the book.
     Dead,
 }
@@ -204,7 +204,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .collect();
 
     let mut book = Book { title, cover: None, blocks: Vec::new(), pictures: Vec::new(), links: Vec::new(), failed: 0 };
-    let mut anchors: HashMap<(String, String), usize> = HashMap::new();
+    let mut anchors: HashMap<(String, String), (usize, usize)> = HashMap::new();
     // Zip path -> picture index, so a repeated picture is stored once.
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
     // Every style sheet of the book, read and parsed once.
@@ -257,7 +257,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
                     if let Some(first) = book.blocks.get_mut(start) {
                         first.chapter_start = true;
                         // A link to the file itself, or with an unknown id, lands at its start.
-                        anchors.entry((file.to_owned(), String::new())).or_insert(start);
+                        anchors.entry((file.to_owned(), String::new())).or_insert((start, start + 1));
                     }
                 }
             }
@@ -280,14 +280,18 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
     if book.blocks.is_empty() {
         return Err("Nothing readable in this book.");
     }
-    let last = book.blocks.len() - 1;
+    let len = book.blocks.len();
+    let last = len - 1;
     for link in &mut book.links {
         let target = match &*link {
             Link::Anchor { file, frag } => Some(anchors.get(&(file.clone(), frag.clone())).or_else(|| anchors.get(&(file.clone(), String::new()))).copied()),
             _ => None,
         };
         if let Some(target) = target {
-            *link = target.map_or(Link::Dead, |b| Link::Block(b.min(last)));
+            *link = target.map_or(Link::Dead, |(b, e)| {
+                let b = b.min(last);
+                Link::Block(b, e.max(b + 1).min(len))
+            });
         }
     }
     Ok(book)

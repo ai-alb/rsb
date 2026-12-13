@@ -76,8 +76,9 @@ pub struct Ctx<'a, 's> {
     /// Zip path of the file and its folder.
     pub file: &'a str,
     pub dir: &'a str,
-    /// (file, id) -> first block at that id.
-    pub anchors: &'a mut HashMap<(String, String), usize>,
+    /// (file, id) -> blocks of the element at that id: its first block, and one past the last block of the
+    /// nearest block element around it (a note of several paragraphs).
+    pub anchors: &'a mut HashMap<(String, String), (usize, usize)>,
     pub links: &'a mut Vec<Link>,
     /// Style sheets of this file.
     pub sheets: &'a [&'a StyleSheet<'s>],
@@ -116,6 +117,8 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
     run.style = root;
     run.block = root;
     let mut open = vec![(root, 0.0_f32)];
+    // Ids waiting for the end of their block element, one list per open block element that can hold a note.
+    let mut holders: Vec<Vec<(String, String)>> = Vec::new();
     let mut stack = vec![(body, false)];
     while let Some((node, closing)) = stack.pop() {
         match node.node_type() {
@@ -136,10 +139,18 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                 let is_heading = matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
                 let is_block = is_heading
                     || matches!(name, "p" | "div" | "li" | "tr" | "blockquote" | "section" | "pre" | "hr" | "table" | "ul" | "ol" | "figure" | "figcaption" | "dt" | "dd" | "center" | "aside");
+                let holds = is_heading || matches!(name, "p" | "li" | "dd" | "aside" | "blockquote" | "div" | "section");
                 if closing {
                     if is_block {
                         flush(&mut run, heading, out);
                         heading = false;
+                    }
+                    if holds {
+                        for key in holders.pop().unwrap_or_default() {
+                            if let Some(anchor) = ctx.anchors.get_mut(&key) {
+                                anchor.1 = out.len();
+                            }
+                        }
                     }
                     if name == "a" {
                         run.mark();
@@ -196,8 +207,18 @@ pub fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(
                 }
                 // Link targets: the block this element starts in.
                 let id = node.attribute("id").or_else(|| if name == "a" { node.attribute("name") } else { None });
+                if holds {
+                    holders.push(Vec::new());
+                }
                 if let Some(id) = id {
-                    ctx.anchors.entry((ctx.file.to_owned(), id.to_owned())).or_insert(out.len());
+                    let key = (ctx.file.to_owned(), id.to_owned());
+                    if let std::collections::hash_map::Entry::Vacant(v) = ctx.anchors.entry(key.clone()) {
+                        v.insert((out.len(), out.len() + 1));
+                        // This element, or the block element around it, ends the note.
+                        if let Some(list) = holders.last_mut() {
+                            list.push(key);
+                        }
+                    }
                 }
                 if name == "a" {
                     if let Some(link) = node.attribute("href").and_then(|h| classify(h, ctx)) {

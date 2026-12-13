@@ -73,7 +73,7 @@ impl Panel {
                             });
                             let (rect, _) = ui.allocate_exact_size(COVER, egui::Sense::hover());
                             if let Some(t) = cover {
-                                let size = t.size_vec2();
+                                let size = t.resolution_vec2();
                                 let fit = size * (COVER.x / size.x).min(COVER.y / size.y);
                                 egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), fit)).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit));
                             }

@@ -246,19 +246,7 @@ fn resolve(tokens: &mut [Token]) {
 /// Joined letters and full-width letters and digits as plain ones, the part of NFKC that books have (html `normalize`).
 fn plain_letters(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    // Two full stops or more in a row are one `…` (the dictionaries keep a run of full stops silent).
-    let mut dots = 0;
     for c in text.chars() {
-        if c == '.' {
-            dots += 1;
-            continue;
-        }
-        match dots {
-            0 => {}
-            1 => out.push('.'),
-            _ => out.push('\u{2026}'),
-        }
-        dots = 0;
         match c {
             '\u{FB00}' => out.push_str("ff"),
             '\u{FB01}' => out.push_str("fi"),
@@ -271,11 +259,6 @@ fn plain_letters(text: &str) -> String {
             }
             _ => out.push(c),
         }
-    }
-    match dots {
-        0 => {}
-        1 => out.push('.'),
-        _ => out.push('\u{2026}'),
     }
     out
 }
@@ -349,6 +332,10 @@ impl Phonemizer {
                     if w.phonemes.is_none() {
                         w.phonemes = self.lexicon.call(w, Ctx { after_article: article, after_caps: caps, ..ctx });
                     }
+                    if w.phonemes.is_none() && !w.text.chars().any(char::is_alphanumeric) {
+                        // Marks only that no dictionary has (`「`): the model has no word to guess, so the ones it knows or silence.
+                        w.phonemes = Some(w.text.chars().filter(|c| PUNCTS.contains(*c)).collect());
+                    }
                     if w.phonemes.is_none() {
                         if let Some(n) = names.as_deref_mut() {
                             w.phonemes = Some(self.fallback(&w.text, n));
@@ -379,6 +366,9 @@ impl Phonemizer {
                             if t.phonemes.is_none() {
                                 if t.text.chars().all(|c| JUNKS.contains(c)) {
                                     t.phonemes = Some(String::new());
+                                } else if !t.text.chars().any(char::is_alphanumeric) {
+                                    // Marks only (`「`, `…` on a word): not a reason to send the whole word to the model.
+                                    t.phonemes = Some(t.text.chars().filter(|c| PUNCTS.contains(*c)).collect());
                                 } else if names.is_some() {
                                     missing = true;
                                     break;

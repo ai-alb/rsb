@@ -375,7 +375,7 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
 }
 
 /// Where silence goes: in the middle of the model's own stop at each run of marks (`.` `,` `;` `:` `!` `?` `…` a dash), found by the
-/// phonemes, so that no word is cut. A run with `…` gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
+/// phonemes, so that no word is cut. A run with `…` or two full stops gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
 /// is left to the pause after the call. Token `j` of the sounds is token `j + 1` of the call (the pad comes first) and sounds from
 /// `at[j + 1]` to `at[j + 2]`.
 fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32) -> Vec<(f32, f32)> {
@@ -394,7 +394,8 @@ fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32) -> Vec<(
         let last = sounds[end + 1..].iter().all(|s| matches!(s.0, ' ' | '"' | '\'' | '\u{201C}' | '\u{201D}' | '\u{2018}' | '\u{2019}'));
         if !last {
             let run = &sounds[j..=end];
-            let length = if run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
+            let dots = run.iter().filter(|s| s.0 == '.').count();
+            let length = if dots >= 2 || run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
             if let (Some(&from), Some(&to)) = (at.get(j + 1), at.get(end + 2)) {
                 if length > 0.0 {
                     out.push((((from + to) / 2.0 - offset).clamp(0.0, seconds), length));

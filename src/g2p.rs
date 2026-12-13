@@ -110,7 +110,7 @@ pub fn sounds(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>
         Some(Json::Num(n)) => Some(*n as i64),
         _ => None,
     };
-    let text = numbers::fix_times(&crate::years::fix_years(&numbers::fix_ranges(text)));
+    let text = numbers::fix_times(&crate::years::comma_after_intro(&crate::years::fix_years(&numbers::fix_ranges(text))));
     // One sentence at a time, as the html does: a line in capitals among other sentences is still a line in capitals.
     let mut said = String::new();
     for part in crate::chunks::cut(&text) {

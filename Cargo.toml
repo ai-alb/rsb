@@ -1,6 +1,6 @@
 [package]
 name = "rsbook"
-version = "0.22.0"
+version = "0.23.0"
 edition = "2021"
 rust-version = "1.87"
 
@@ -17,6 +17,7 @@ image = { version = "0.25", default-features = false, features = ["png"] } # no 
 simplecss = "0.2" # book CSS: selectors and cascade (css.rs)
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] } # one db: positions, recents, thumbnails
 jpeg-decoder = { version = "0.3", default-features = false }
+rfd = { version = "0.15", default-features = false } # Open dialog
 
 [profile.release]
 lto = true

@@ -1,14 +1,18 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod bar;
+mod contents;
 mod css;
 mod db;
 mod epub;
 mod fonts;
+mod icons;
 mod inline;
 mod note;
 mod pictures;
 mod recents;
 mod scroll;
+mod sidebar;
 mod theme;
 mod view;
 mod walk;
@@ -87,6 +91,9 @@ struct App {
     /// The recent books list is shown over the open book.
     show_recents: bool,
     recents: recents::Panel,
+    /// Contents panel (T).
+    sidebar: sidebar::Sidebar,
+    icons: Option<icons::Icons>,
 }
 
 /// What the pointer did to the text this frame.
@@ -206,17 +213,40 @@ impl App {
         match book.links.get(link) {
             Some(epub::Link::Block(block, _)) => {
                 let block = *block;
-                if self.history.len() >= HISTORY {
-                    self.history.remove(0);
-                }
-                self.history.push(self.top);
-                self.jump(ctx, block);
+                self.go(ctx, block);
             }
             Some(epub::Link::Url(url)) => {
                 // No shell: the address is one argument. `epub::classify` lets only http, https and mailto through.
                 let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
             }
             _ => self.message = Some(("Link target not available.".to_owned(), Instant::now())),
+        }
+    }
+
+    /// Jumps to `block` and remembers where it came from (Back).
+    fn go(&mut self, ctx: &egui::Context, block: usize) {
+        if self.history.len() >= HISTORY {
+            self.history.remove(0);
+        }
+        self.history.push(self.top);
+        self.jump(ctx, block);
+    }
+
+    /// Asks for an EPUB file and opens it.
+    fn pick(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("EPUB", &["epub"]).pick_file() {
+            self.open(ctx, &path);
+        }
+    }
+
+    /// Shows or hides the recent books.
+    fn toggle_recents(&mut self) {
+        self.show_recents = !self.show_recents;
+        if self.show_recents {
+            self.note.dismiss();
+            self.glide.stop();
+            self.save();
+            self.refresh_recents();
         }
     }
 
@@ -284,18 +314,17 @@ impl eframe::App for App {
                 self.glide.stop();
             }
         }
-        // O: the recent books over the open book.
-        if self.book.is_some() && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
-            self.show_recents = !self.show_recents;
-            if self.show_recents {
-                self.note.dismiss();
-                self.glide.stop();
-                self.save();
-                self.refresh_recents();
-            }
+        // Letter keys are shortcuts only while no text box has the keyboard (the contents filter).
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        // O: the recent books over the open book. T: the contents panel.
+        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
+            self.toggle_recents();
+        }
+        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
+            self.sidebar.toggle();
         }
         // Back: B or Alt + Left, to where the last link was clicked.
-        let back = ui.input(|i| i.key_pressed(egui::Key::B) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
+        let back = ui.input(|i| (i.key_pressed(egui::Key::B) && !typing) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
         if back {
             if let Some(block) = self.history.pop() {
                 let ctx = ui.ctx().clone();
@@ -303,9 +332,11 @@ impl eframe::App for App {
             }
         }
         // Fullscreen: F toggles, Esc leaves it.
-        let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none(), i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
+        let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none() && !typing, i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
         if key_esc && self.show_recents {
             self.show_recents = false;
+        } else if key_esc && self.sidebar.escape() {
+            // Esc cleared the contents filter or closed the panel.
         } else if key_esc && self.note.is_open() {
             // Esc closes the footnote preview first.
             self.note.dismiss();
@@ -314,6 +345,15 @@ impl eframe::App for App {
         }
         let mut hits = Hits::default();
         let mut picked = None;
+        let colors = theme::colors(TEXT_PCT, BACK_PCT);
+        let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
+        let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
+        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_book: self.book.is_some() };
+        let pressed = self.icons.as_ref().and_then(|icons| bar::show(ui, icons, &colors, &state));
+        let mut toc_block = None;
+        if let Some(book) = self.book.as_ref() {
+            toc_block = self.sidebar.show(ui, book, self.top, &colors);
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
@@ -339,7 +379,7 @@ impl eframe::App for App {
                     moved = Some(self.glide.shift(by));
                 }
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx())).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx())).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             let out = area.show(ui, |ui| {
@@ -399,6 +439,19 @@ impl eframe::App for App {
             let ctx = ui.ctx().clone();
             self.recents_action(&ctx, action);
         }
+        match pressed {
+            Some(bar::Press::Contents) => self.sidebar.toggle(),
+            Some(bar::Press::Open) => {
+                let ctx = ui.ctx().clone();
+                self.pick(&ctx);
+            }
+            Some(bar::Press::Recents) => self.toggle_recents(),
+            None => {}
+        }
+        if let Some(block) = toc_block {
+            let ctx = ui.ctx().clone();
+            self.go(&ctx, block);
+        }
         if self.book.is_some() && self.top != self.saved {
             let wait = self.saved_at.map_or(Duration::ZERO, |t| SAVE_EVERY.saturating_sub(t.elapsed()));
             if wait.is_zero() {
@@ -450,7 +503,7 @@ fn main() -> eframe::Result {
             v.selection.bg_fill = theme::SELECTION;
             v.selection.stroke.color = theme::SELECTION_TEXT;
             cc.egui_ctx.set_visuals(v);
-            let mut app = App { size: BODY_SIZE, ..App::default() };
+            let mut app = App { size: BODY_SIZE, icons: Some(icons::Icons::load(&cc.egui_ctx)), ..App::default() };
             match db::Db::open() {
                 Ok(db) => app.db = Some(db),
                 Err(e) => app.message = Some((format!("Cannot open the database: {e}"), Instant::now())),

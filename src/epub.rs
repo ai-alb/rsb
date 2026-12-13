@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use simplecss::StyleSheet;
 
+use crate::contents;
 use crate::css::{Align, Style};
 use crate::walk::{self, Ctx};
 use crate::pictures::{self, Picture};
@@ -47,6 +48,13 @@ pub struct Block {
     pub space: f32,
 }
 
+/// A contents entry: its title, nesting depth and the block it leads to.
+pub struct TocEntry {
+    pub title: String,
+    pub level: u8,
+    pub block: usize,
+}
+
 pub struct Book {
     pub title: String,
     /// The cover file's bytes, if the book has a JPEG or PNG one.
@@ -54,6 +62,8 @@ pub struct Book {
     pub blocks: Vec<Block>,
     pub pictures: Vec<Picture>,
     pub links: Vec<Link>,
+    /// Contents list in book order (empty when the book has none).
+    pub toc: Vec<TocEntry>,
     /// Chapters that could not be read or parsed.
     pub failed: usize,
 }
@@ -140,7 +150,7 @@ fn decode(b: &[u8]) -> String {
     }
 }
 
-fn parse(xml: &str) -> Option<roxmltree::Document<'_>> {
+pub fn parse(xml: &str) -> Option<roxmltree::Document<'_>> {
     let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     roxmltree::Document::parse_with_options(xml, opts).ok()
 }
@@ -203,7 +213,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
         .collect();
 
-    let mut book = Book { title, cover: None, blocks: Vec::new(), pictures: Vec::new(), links: Vec::new(), failed: 0 };
+    let mut book = Book { title, cover: None, blocks: Vec::new(), pictures: Vec::new(), links: Vec::new(), toc: Vec::new(), failed: 0 };
     let mut anchors: HashMap<(String, String), (usize, usize)> = HashMap::new();
     // Zip path -> picture index, so a repeated picture is stored once.
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
@@ -294,5 +304,13 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
             });
         }
     }
+    let raw = contents::read(&opf, base, &|path| zip.text(path));
+    book.toc = raw
+        .into_iter()
+        .filter_map(|r| {
+            let (block, _) = *anchors.get(&(r.file.clone(), r.frag)).or_else(|| anchors.get(&(r.file, String::new())))?;
+            Some(TocEntry { title: r.title, level: r.level, block: block.min(last) })
+        })
+        .collect();
     Ok(book)
 }

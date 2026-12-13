@@ -1,4 +1,4 @@
-//! Fonts from the Windows fonts folder: Segoe UI for text; symbol fonts behind it; Noto Sans CJK only when a book needs it.
+//! Fonts from the Windows fonts folder: Georgia for text, Segoe UI behind it; symbol fonts behind it; Noto Sans CJK only when a book needs it.
 //! No other system fallback for CJK (design decision).
 
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ pub fn needs_cjk(text: &str) -> bool {
     })
 }
 
-/// Segoe UI (Windows system font) first, egui's own fonts behind it, then the symbol
+/// Georgia, then Segoe UI (Windows system fonts), egui's own fonts behind it, then the symbol
 /// fonts, then the Noto CJK files if asked for. Missing files are skipped. True if a CJK file was added.
 pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
     let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
@@ -45,6 +45,7 @@ pub fn load(ctx: &egui::Context, cjk: bool) -> bool {
         true
     };
     add("segoeui.ttf", true);
+    add("georgia.ttf", true);   // book text, as the html default (Georgia); Segoe UI behind it
     for file in SYMBOLS {
         add(file, false);
     }

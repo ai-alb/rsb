@@ -105,6 +105,8 @@ struct App {
     stored: settings::Stored,
     /// Result of the last bookmark press, shown on the bar button for `FLASH`.
     flash: Option<(Instant, bool)>,
+    /// A bookmark press waits for its database write: 0 = show the tick first, 1 = write now.
+    bookmark_todo: Option<u8>,
     icons: Option<icons::Icons>,
 }
 
@@ -267,23 +269,33 @@ impl App {
         }
     }
 
-    /// Bookmarks the first block on screen, or removes the bookmark there.
+    /// A press on the bookmark: the tick shows at once, the database write follows two frames later (the write is slow).
     fn toggle_bookmark(&mut self, ctx: &egui::Context) {
+        if self.book.is_none() || self.bookmark_todo.is_some() {
+            return;
+        }
+        self.flash = Some((Instant::now(), true));
+        self.bookmark_todo = Some(0);
+        ctx.request_repaint();
+    }
+
+    /// Bookmarks the first block on screen, or removes the bookmark there.
+    fn write_bookmark(&mut self) {
         let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
         let (chapter, block) = position(book, self.top);
         let title = sidebar::Sidebar::current(book, self.top).map_or_else(|| format!("Chapter {}", chapter + 1), |i| book.toc[i].title.clone());
         let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
         let added = db.toggle_bookmark(path, chapter, block, &title, &marks::snippet(book, self.top), percent as i64);
+        // The tick keeps its start time.
+        let at = self.flash.map_or_else(Instant::now, |(at, _)| at);
         match added {
-            Ok(done) => self.flash = Some((Instant::now(), done)),
+            Ok(done) => self.flash = Some((at, done)),
             Err(e) => {
-                self.flash = Some((Instant::now(), false));
+                self.flash = Some((at, false));
                 self.message = Some((format!("Cannot save the bookmark: {e}"), Instant::now()));
             }
         }
         self.load_bookmarks();
-        // Draw the result at once; the frames that follow end it (see `FLASH`).
-        ctx.request_repaint();
     }
 
     /// Something was clicked in the left panel.
@@ -405,6 +417,18 @@ impl eframe::App for App {
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
             let ctx = ui.ctx().clone();
             self.toggle_bookmark(&ctx);
+        }
+        // The tick was drawn: now the write.
+        match self.bookmark_todo {
+            Some(0) => {
+                self.bookmark_todo = Some(1);
+                ui.ctx().request_repaint();
+            }
+            Some(_) => {
+                self.bookmark_todo = None;
+                self.write_bookmark();
+            }
+            None => {}
         }
         // The bookmark button shows its result for a moment.
         let flash = self.flash.and_then(|(at, ok)| (at.elapsed() < FLASH).then_some(ok));

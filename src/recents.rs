@@ -9,8 +9,8 @@ use crate::icons::Icons;
 use crate::theme::{self, Colors};
 use crate::{pictures, widgets};
 
-/// Start page column (html `#rl`), not zoomed.
-const COLUMN: f32 = 420.0;
+/// Start page column (html `#rl`), zoomed.
+const COLUMN: f32 = 420.0 * theme::ZOOM;
 /// Popup width (html `#rc`), zoomed.
 const POPUP: f32 = 360.0 * theme::ZOOM;
 /// Popup padding.
@@ -63,21 +63,21 @@ impl Panel {
                 ui.add_space(margin);
                 ui.vertical(|ui| {
                     ui.set_width(width);
-                    ui.spacing_mut().item_spacing.y = 14.0;
+                    ui.spacing_mut().item_spacing.y = 14.0 * theme::ZOOM;
                     ui.vertical_centered(|ui| {
                         let ink = colors.fg.gamma_multiply(0.9);
-                        if widgets::button(ui, "Open an EPUB", widgets::font(16.0), egui::vec2(22.0, 10.0), 8.0, None, colors.ui, colors.line, ink).clicked() {
+                        if widgets::button(ui, "Open an EPUB", widgets::font(16.0 * theme::ZOOM), egui::vec2(22.0, 10.0) * theme::ZOOM, 8.0 * theme::ZOOM, None, colors.ui, colors.line, ink).clicked() {
                             action = Some(Action::Pick);
                         }
                         hint(ui, width, colors);
                         if !self.list.is_empty() {
                             let ink = colors.fg.gamma_multiply(0.7);
-                            ui.label(egui::RichText::new("Recent books").font(widgets::bold(12.0)).color(ink));
+                            ui.label(egui::RichText::new("Recent books").font(widgets::bold(12.0 * theme::ZOOM)).color(ink));
                         }
                     });
                     if !self.list.is_empty() {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        if let Some(a) = self.rows(ui, icons, colors, 1.0, colors.line, None) {
+                        ui.spacing_mut().item_spacing.y = 4.0 * theme::ZOOM;
+                        if let Some(a) = self.rows(ui, icons, colors, theme::ZOOM, colors.line, None) {
                             action = Some(a);
                         }
                     }
@@ -192,7 +192,7 @@ impl Panel {
 /// The help text under the button, keys in bold, centred. Only keys the app has.
 fn hint(ui: &mut egui::Ui, width: f32, colors: &Colors) {
     let ink = colors.fg.gamma_multiply(0.55);
-    let size = 12.0;
+    let size = 12.0 * theme::ZOOM;
     let mut job = egui::text::LayoutJob::default();
     let parts = [
         ("or drop a file anywhere.\n", false),

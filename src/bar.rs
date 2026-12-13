@@ -84,7 +84,11 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
             let title = widgets::text(ui, state.title, font, room - 16.0, 1);
             if room > 16.0 {
-                ui.painter().galley(space.center() - title.size() / 2.0, title, colors.fg.gamma_multiply(0.95));
+                // At the centre of the window; as near to it as the buttons allow.
+                let size = title.size();
+                let (lo, hi) = (space.left() + size.x / 2.0, space.right() - size.x / 2.0);
+                let x = if lo <= hi { ui.ctx().content_rect().center().x.clamp(lo, hi) } else { space.center().x };
+                ui.painter().galley(egui::pos2(x - size.x / 2.0, space.center().y - size.y / 2.0), title, colors.fg.gamma_multiply(0.95));
             }
             let (percent, _) = ui.allocate_exact_size(egui::vec2(PERCENT_WIDTH, icons::BOX), egui::Sense::hover());
             if let Some(p) = state.percent {

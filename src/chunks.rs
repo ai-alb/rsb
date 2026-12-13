@@ -46,6 +46,8 @@ const CONTEXT: usize = 2;
 const CUT_LEAD: f32 = 0.03;
 /// The fade at the two cut edges, in milliseconds: a cut in the middle of a wave clicks.
 const FADE: usize = 5;
+/// The fade on both sides of an added silence, in milliseconds: a hard cut in the end of an `s` is heard as a `t`.
+const JOIN: usize = 10;
 
 /// One sentence: its block, the text of the block and its bytes in that text.
 #[derive(Clone, Copy)]
@@ -445,11 +447,15 @@ fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps
     let mut done = 0usize;
     for &(at, length) in &gaps {
         let to = ((at.max(0.0) * RATE as f32) as usize).clamp(done, samples.len());
+        let part = out.len();
         out.extend_from_slice(&samples[done..to]);
+        soften(&mut out[part..], done > 0, true);
         out.resize(out.len() + (length * RATE as f32) as usize, 0.0);
         done = to;
     }
+    let part = out.len();
     out.extend_from_slice(&samples[done..]);
+    soften(&mut out[part..], done > 0, false);
     let moved = |t: f32, tie: bool| t + gaps.iter().filter(|g| if tie { g.0 <= t } else { g.0 < t }).map(|g| g.1).sum::<f32>();
     for m in &mut marks {
         *m = moved(*m, false);
@@ -458,6 +464,21 @@ fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps
         w.start = moved(w.start, true);
     }
     (out, marks, timed)
+}
+
+/// Fades a piece of sound in, out, or both, where silence was put next to it.
+fn soften(part: &mut [f32], head: bool, tail: bool) {
+    let n = (RATE * JOIN / 1000).min(part.len());
+    let len = part.len();
+    for i in 0..n {
+        let gain = i as f32 / n as f32;
+        if head {
+            part[i] *= gain;
+        }
+        if tail {
+            part[len - 1 - i] *= gain;
+        }
+    }
 }
 
 /// The sound with a short fade in and out.

@@ -1,4 +1,4 @@
-//! One SQLite file, `%APPDATA%\\rsbk\\rsbk.db`: recent books, reading positions, small covers, bookmarks, settings.
+//! One SQLite file, `%APPDATA%\\rsbk\\rsbk.db`: recent books, reading positions, covers, bookmarks, settings.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,13 +91,13 @@ impl Db {
         Ok(())
     }
 
-    /// Puts the book on top of the recent list. Returns the saved (chapter, block in chapter) and whether a cover is stored.
-    pub fn opened(&self, path: &str, title: &str) -> rusqlite::Result<((i64, i64), bool)> {
+    /// Puts the book on top of the recent list. Returns the saved (chapter, block in chapter) and the stored cover.
+    pub fn opened(&self, path: &str, title: &str) -> rusqlite::Result<((i64, i64), Option<Vec<u8>>)> {
         self.0.execute(
             "INSERT INTO books (path, title, opened) VALUES (?1, ?2, ?3) ON CONFLICT(path) DO UPDATE SET title = ?2, opened = ?3",
             params![path, title, now()],
         )?;
-        self.0.query_row("SELECT chapter, block, thumb IS NOT NULL FROM books WHERE path = ?1", [path], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))
+        self.0.query_row("SELECT chapter, block, thumb FROM books WHERE path = ?1", [path], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))
     }
 
     pub fn set_thumb(&self, path: &str, png: &[u8]) -> rusqlite::Result<()> {

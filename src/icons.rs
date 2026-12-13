@@ -12,6 +12,7 @@ pub struct Icons {
     pub toc: egui::TextureHandle,
     pub bookmark: egui::TextureHandle,
     pub open: egui::TextureHandle,
+    pub library: egui::TextureHandle,
     pub find: egui::TextureHandle,
     pub display: egui::TextureHandle,
     /// The theme button shows the current theme: dark, normal, bright.
@@ -52,6 +53,7 @@ impl Icons {
             toc: icon!(ctx, "toc"),
             bookmark: icon!(ctx, "bookmark"),
             open: icon!(ctx, "open"),
+            library: icon!(ctx, "library"),
             find: icon!(ctx, "find"),
             display: icon!(ctx, "display"),
             theme_dark: icon!(ctx, "theme_dark"),

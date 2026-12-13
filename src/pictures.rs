@@ -35,12 +35,28 @@ pub fn probe(data: Vec<u8>) -> Option<Picture> {
     ok.then_some(Picture { data, width, height })
 }
 
-/// A small PNG of a cover, at most 96 x 144 pixels.
+/// Stored cover size (library), and the size it is shrunk to for the recents popup.
+const COVER: (u32, u32) = (240, 360);
+const SMALL_COVER: (u32, u32) = (96, 144);
+
+/// A PNG of a cover, fitted into `COVER`.
 pub fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
-    let img = load(data)?.thumbnail(96, 144).into_rgb8();
+    let img = load(data)?.thumbnail(COVER.0, COVER.1).into_rgb8();
     let mut png = Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
+}
+
+/// A stored cover from before the library (fitted into 96 x 144): to be made again.
+pub fn outdated(png: &[u8]) -> bool {
+    probe(png.to_vec()).is_some_and(|p| p.width < COVER.0 && p.height < COVER.1)
+}
+
+/// A stored cover shrunk for the popup: drawing the large one that small would shimmer.
+pub fn small(data: &[u8]) -> Option<egui::ColorImage> {
+    let rgba = load(data)?.thumbnail(SMALL_COVER.0, SMALL_COVER.1).into_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
 fn load(data: &[u8]) -> Option<image::DynamicImage> {

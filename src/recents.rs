@@ -1,4 +1,4 @@
-//! Recent books: the start page (html `#hello`) and the popup under the bar button (html `#rc`).
+//! Recent books: the shared list state and the popup under the bar button (html `#rc`). The full page is `library.rs`.
 
 use std::collections::HashMap;
 
@@ -9,8 +9,6 @@ use crate::icons::Icons;
 use crate::theme::{self, Colors};
 use crate::{pictures, widgets};
 
-/// Start page column (html `#rl`), zoomed.
-const COLUMN: f32 = 420.0 * theme::ZOOM;
 /// Popup width (html `#rc`), zoomed.
 const POPUP: f32 = 360.0 * theme::ZOOM;
 /// Popup padding.
@@ -21,20 +19,23 @@ const COVER: egui::Vec2 = egui::vec2(32.0, 48.0);
 pub enum Action {
     /// The "Open an EPUB" button.
     Pick,
+    /// From the library back to the open book.
+    Back,
     Open(String),
     Forget(String),
     Clear,
 }
 
+/// By (path, large).
+pub type Covers = HashMap<(String, bool), Option<egui::TextureHandle>>;
+
 #[derive(Default)]
 pub struct Panel {
     pub list: Vec<Recent>,
-    /// Covers as textures, by path.
-    covers: HashMap<String, Option<egui::TextureHandle>>,
+    /// Covers as textures.
+    pub covers: Covers,
     /// "Clear all" was pressed once and waits for a yes.
-    confirm: bool,
-    /// Height of the start page last frame, to centre it.
-    height: f32,
+    pub confirm: bool,
     /// Where the popup was last drawn.
     pub popup_rect: Option<egui::Rect>,
 }
@@ -49,47 +50,6 @@ impl Panel {
     /// The pointer is over the popup: the wheel belongs to it, not to the book.
     pub fn hovered(&self, ctx: &egui::Context) -> bool {
         self.popup_rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
-    }
-
-    /// The page shown while no book is open, centred both ways.
-    pub fn start(&mut self, ui: &mut egui::Ui, icons: &Icons, colors: &Colors) -> Option<Action> {
-        let mut action = None;
-        egui::ScrollArea::vertical().id_salt("start page").auto_shrink([false, false]).show(ui, |ui| {
-            let width = COLUMN.min(ui.available_width() - 40.0).max(200.0);
-            let margin = ((ui.available_width() - width) / 2.0).max(0.0);
-            let top = ((ui.clip_rect().height() - self.height) / 2.0).max(16.0);
-            ui.add_space(top);
-            let page = ui.horizontal_top(|ui| {
-                ui.add_space(margin);
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    ui.spacing_mut().item_spacing.y = 14.0 * theme::ZOOM;
-                    ui.vertical_centered(|ui| {
-                        let ink = colors.fg.gamma_multiply(0.9);
-                        if widgets::button(ui, "Open an EPUB", widgets::font(16.0 * theme::ZOOM), egui::vec2(22.0, 10.0) * theme::ZOOM, 8.0 * theme::ZOOM, None, colors.ui, colors.line, ink).clicked() {
-                            action = Some(Action::Pick);
-                        }
-                        hint(ui, width, colors);
-                        if !self.list.is_empty() {
-                            let ink = colors.fg.gamma_multiply(0.7);
-                            ui.label(egui::RichText::new("Recent books").font(widgets::bold(12.0 * theme::ZOOM)).color(ink));
-                        }
-                    });
-                    if !self.list.is_empty() {
-                        ui.spacing_mut().item_spacing.y = 4.0 * theme::ZOOM;
-                        if let Some(a) = self.rows(ui, icons, colors, theme::ZOOM, colors.line, None) {
-                            action = Some(a);
-                        }
-                    }
-                });
-            });
-            let height = page.response.rect.height();
-            if (height - self.height).abs() > 0.5 {
-                self.height = height;
-                ui.ctx().request_repaint();
-            }
-        });
-        action
     }
 
     /// The list over the open book, under the right end of the bar. `top`: lower edge of the bar.
@@ -143,11 +103,7 @@ impl Panel {
             if response.hovered() {
                 ui.painter().rect(main, 6.0 * zoom, Color32::TRANSPARENT, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
             }
-            let cover = covers.entry(book.path.clone()).or_insert_with(|| {
-                let image = pictures::decode(book.thumb.as_deref()?)?;
-                Some(ui.ctx().load_texture(format!("cover {}", book.path), image, egui::TextureOptions::LINEAR))
-            });
-            if let Some(t) = cover {
+            if let Some(t) = cover(covers, ui.ctx(), book, false) {
                 let size = t.resolution_vec2();
                 let fit = size * (cover_size.x / size.x).min(cover_size.y / size.y);
                 let spot = egui::pos2(rect.left() + pad.x + cover_size.x / 2.0, rect.center().y);
@@ -168,21 +124,10 @@ impl Panel {
             }
         }
         if !list.is_empty() {
-            let font = widgets::font(12.0 * zoom);
-            let small = egui::vec2(8.0 * zoom, 4.0 * zoom);
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if !*confirm {
-                    if widgets::button(ui, "Clear all", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
-                        *confirm = true;
-                    }
-                } else {
-                    if widgets::button(ui, "Yes, clear all (positions too)", font.clone(), small, 6.0 * zoom, None, Color32::TRANSPARENT, theme::RED, colors.fg).clicked() {
-                        action = Some(Action::Clear);
-                    }
-                    if widgets::button(ui, "Cancel", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
-                        *confirm = false;
-                    }
+                if let Some(a) = clear_all(ui, confirm, colors, zoom, edge) {
+                    action = Some(a);
                 }
             });
         }
@@ -190,35 +135,34 @@ impl Panel {
     }
 }
 
-/// The help text under the button, keys in bold, centred. Only keys the app has.
-fn hint(ui: &mut egui::Ui, width: f32, colors: &Colors) {
-    let ink = colors.fg.gamma_multiply(0.55);
-    let size = 12.0 * theme::ZOOM;
-    let mut job = egui::text::LayoutJob::default();
-    let parts = [
-        ("or drop a file anywhere.\n", false),
-        ("T", true),
-        (" contents, ", false),
-        ("M", true),
-        (" bookmark here (again removes), ", false),
-        ("B", true),
-        (" back, ", false),
-        ("O", true),
-        (" recent books, ", false),
-        ("F", true),
-        (" fullscreen, ", false),
-        ("Q", true),
-        (" quit, ", false),
-        ("Ctrl", true),
-        (" + wheel page size.", false),
-    ];
-    for (part, strong) in parts {
-        let font_id = if strong { widgets::bold(size) } else { widgets::font(size) };
-        job.append(part, 0.0, egui::TextFormat { font_id, color: ink, line_height: Some(size * 1.5), ..Default::default() });
+/// The cover of `book` as a texture, made on first use. `large`: as stored (library), else shrunk for the popup.
+pub fn cover(covers: &mut Covers, ctx: &egui::Context, book: &Recent, large: bool) -> Option<egui::TextureHandle> {
+    covers
+        .entry((book.path.clone(), large))
+        .or_insert_with(|| {
+            let data = book.thumb.as_deref()?;
+            let image = if large { pictures::decode(data)? } else { pictures::small(data)? };
+            Some(ctx.load_texture(format!("cover {} {large}", book.path), image, egui::TextureOptions::LINEAR))
+        })
+        .clone()
+}
+
+/// "Clear all", then the yes / cancel pair.
+pub fn clear_all(ui: &mut egui::Ui, confirm: &mut bool, colors: &Colors, zoom: f32, edge: Color32) -> Option<Action> {
+    let mut action = None;
+    let font = widgets::font(12.0 * zoom);
+    let small = egui::vec2(8.0 * zoom, 4.0 * zoom);
+    if !*confirm {
+        if widgets::button(ui, "Clear all", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
+            *confirm = true;
+        }
+    } else {
+        if widgets::button(ui, "Yes, clear all (positions too)", font.clone(), small, 6.0 * zoom, None, Color32::TRANSPARENT, theme::RED, colors.fg).clicked() {
+            action = Some(Action::Clear);
+        }
+        if widgets::button(ui, "Cancel", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
+            *confirm = false;
+        }
     }
-    job.wrap.max_width = width.min(COLUMN);
-    job.halign = egui::Align::Center;
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, galley.size().y), egui::Sense::hover());
-    ui.painter().galley(rect.center_top(), galley, ink);
+    action
 }

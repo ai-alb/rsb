@@ -262,7 +262,7 @@ fn alt_wheel_list(ui: &egui::Ui, rect: egui::Rect) -> i32 {
         return 0;
     }
     let now = ui.input(|i| i.time);
-    let id = egui::Id::new("display list wheel");
+    let id = egui::Id::unique("display list wheel");
     let last = ui.ctx().data(|d| d.get_temp::<f64>(id)).unwrap_or(f64::NEG_INFINITY);
     if now - last < 0.12 {
         return 0;

@@ -1,4 +1,4 @@
-//! The top bar (html `#bar`): contents, bookmark, open | title | percent read, recent books.
+//! The top bar (html `#bar`): contents, bookmark, open, library | title | percent read, recent books.
 
 use eframe::egui;
 
@@ -26,6 +26,7 @@ pub enum Press {
     Contents,
     Bookmark,
     Open,
+    Library,
     Recents,
     Search,
     Display,
@@ -106,6 +107,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {
                 out.press = Some(Press::Open);
+            }
+            if icons::button(ui, &icons.library, "Library", false, None, colors).clicked() {
+                out.press = Some(Press::Library);
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`).
             let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + if state.has_recents { icons::BOX + GAP } else { 0.0 };

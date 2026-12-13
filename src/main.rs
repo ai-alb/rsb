@@ -10,6 +10,7 @@ mod fonts;
 mod icons;
 mod inline;
 mod left;
+mod library;
 mod look;
 mod marks;
 mod note;
@@ -105,6 +106,8 @@ struct App {
     /// First block on screen as last written, and when.
     saved: usize,
     saved_at: Option<Instant>,
+    /// The library is shown instead of the open book.
+    library: bool,
     /// The recent books list is shown over the open book.
     show_recents: bool,
     recents: recents::Panel,
@@ -165,6 +168,7 @@ impl App {
                 self.textures.clear();
                 self.glide = Default::default();
                 self.show_recents = false;
+                self.library = false;
                 self.note.dismiss();
                 self.search.reset();
                 self.path = Some(path.to_string_lossy().into_owned());
@@ -187,8 +191,8 @@ impl App {
     /// Adds the book to the recent list, with its cover. Returns the block it was left at.
     fn remember(&mut self, book: &epub::Book) -> usize {
         let (Some(db), Some(path)) = (&self.db, &self.path) else { return 0 };
-        let found = db.opened(path, &book.title).and_then(|(position, has_thumb)| {
-            if !has_thumb {
+        let found = db.opened(path, &book.title).and_then(|(position, thumb)| {
+            if thumb.as_deref().is_none_or(pictures::outdated) {
                 if let Some(png) = book.cover.as_deref().and_then(pictures::thumbnail) {
                     db.set_thumb(path, &png)?;
                 }
@@ -232,7 +236,18 @@ impl App {
                 return;
             }
             recents::Action::Open(path) => {
-                self.open(ctx, Path::new(&path));
+                // The open book picked in the library: back to it, without reading the file again.
+                if self.library && self.book.is_some() && self.path.as_deref() == Some(path.as_str()) {
+                    self.library = false;
+                    ctx.request_repaint();
+                } else {
+                    self.open(ctx, Path::new(&path));
+                }
+                return;
+            }
+            recents::Action::Back => {
+                self.library = false;
+                ctx.request_repaint();
                 return;
             }
             recents::Action::Forget(path) => self.db.as_ref().map(|db| db.forget(&path)),
@@ -381,6 +396,28 @@ impl App {
         }
     }
 
+    /// The library (or the start page) is on screen: no bar, no panels, no book keys.
+    fn on_shelf(&self) -> bool {
+        self.library || self.book.is_none()
+    }
+
+    /// Shows the library over the open book.
+    fn open_library(&mut self) {
+        self.save();
+        self.refresh_recents();
+        self.note.dismiss();
+        self.glide.stop();
+        self.search.close();
+        self.display.open = false;
+        self.sidebar.open = false;
+        self.show_recents = false;
+        // The bar is in view again on return.
+        self.bar_hidden = false;
+        self.bar_gone = 0.0;
+        self.bar_eased = 0.0;
+        self.library = true;
+    }
+
     /// Brings `block` to the top.
     fn jump(&mut self, ctx: &egui::Context, block: usize) {
         self.restore = Some(block);
@@ -436,7 +473,7 @@ impl eframe::App for App {
             self.open(&ctx, &path);
         }
         let zoom = ui.input(|i| i.zoom_delta());
-        if zoom != 1.0 && self.book.is_some() {
+        if zoom != 1.0 && !self.on_shelf() {
             self.zoom_shown = Some(Instant::now());
             let before = self.size.round();
             self.size = (self.size * zoom).clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end());
@@ -449,10 +486,10 @@ impl eframe::App for App {
         // Letter keys are shortcuts only while no text box has the keyboard (the contents filter).
         let typing = ui.ctx().egui_wants_keyboard_input();
         // O: the recent books over the open book. T: the contents panel.
-        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
+        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::O) && i.modifiers.is_none()) {
             self.toggle_recents();
         }
-        if !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
+        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.is_none()) {
             self.sidebar.toggle();
         }
         // Q: saves, then closes the window.
@@ -462,7 +499,7 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // /: search. N / Shift+N: next / previous hit while the panel is open.
-        if !typing && ui.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.command && !i.modifiers.alt) {
+        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.command && !i.modifiers.alt) {
             self.search.open_panel_if(self.book.is_some());
             if self.search.open {
                 self.display.open = false;
@@ -475,7 +512,7 @@ impl eframe::App for App {
                 found = self.search.next(if shift { -1 } else { 1 }, self.top);
             }
         }
-        if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
+        if !self.on_shelf() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
             let ctx = ui.ctx().clone();
             self.toggle_bookmark(&ctx);
         }
@@ -500,7 +537,7 @@ impl eframe::App for App {
         }
         // Back: B or Alt + Left, to where the last link was clicked.
         let back = ui.input(|i| (i.key_pressed(egui::Key::B) && !typing) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
-        if back {
+        if back && !self.on_shelf() {
             if let Some(block) = self.history.pop() {
                 let ctx = ui.ctx().clone();
                 self.jump(&ctx, block);
@@ -508,7 +545,9 @@ impl eframe::App for App {
         }
         // Fullscreen: F toggles, Esc leaves it.
         let (key_f, key_esc, full) = ui.input(|i| (i.key_pressed(egui::Key::F) && i.modifiers.is_none() && !typing, i.key_pressed(egui::Key::Escape), i.viewport().fullscreen.unwrap_or(false)));
-        if key_esc && self.show_recents {
+        if key_esc && self.library {
+            self.library = false;
+        } else if key_esc && self.show_recents {
             self.show_recents = false;
         } else if key_esc && self.display.open {
             self.display.open = false;
@@ -522,6 +561,7 @@ impl eframe::App for App {
         } else if key_f || (key_esc && full) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
+        let shelf = self.on_shelf();
         let mark = self.search.mark();
         let mut hits = Hits::default();
         let mut picked = None;
@@ -540,9 +580,11 @@ impl eframe::App for App {
         let eased = self.bar_gone * self.bar_gone * (3.0 - 2.0 * self.bar_gone);
         let room = (self.bar_eased - eased) * bar::HEIGHT;
         self.bar_eased = eased;
-        let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state, eased)).unwrap_or_default();
+        let top_bar = self.icons.as_ref().filter(|_| !shelf).map(|icons| bar::show(ui, icons, &colors, &state, eased)).unwrap_or_default();
         let pressed = top_bar.press;
-        self.sidebar.hover(ui.ctx(), top_bar.contents);
+        if !shelf {
+            self.sidebar.hover(ui.ctx(), top_bar.contents);
+        }
         let changed = self.display.show(ui.ctx(), top_bar.bottom, &mut self.size, &mut self.sidebar.width, &colors);
         if changed.font {
             self.cjk_loaded = fonts::load(ui.ctx(), self.cjk_loaded, look::font());
@@ -592,10 +634,12 @@ impl eframe::App for App {
                     ui.ctx().request_repaint_after(left);
                 }
             }
-            let Some(book) = self.book.as_ref() else {
-                picked = self.icons.as_ref().and_then(|icons| self.recents.start(ui, icons, &colors));
+            if shelf {
+                let reading = self.path.as_deref().filter(|_| self.book.is_some());
+                picked = self.icons.as_ref().and_then(|icons| library::show(&mut self.recents, ui, icons, &colors, reading));
                 return;
-            };
+            }
+            let Some(book) = self.book.as_ref() else { return };
             // The wheel is left to `scroll::Glide`.
             let source = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
             let mut area = egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).scroll_source(source);
@@ -675,14 +719,14 @@ impl eframe::App for App {
         });
         // The panels lie over the book.
         let mut side = None;
-        if let Some(icons) = self.icons.as_ref() {
+        if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
             side = self.sidebar.show(ui.ctx(), top_bar.visible, self.book.as_ref(), self.top, &self.bookmarks, icons, &colors);
             if self.show_recents {
                 let current = self.path.as_deref().filter(|_| self.book.is_some());
                 picked = picked.or(self.recents.popup(ui.ctx(), icons, &colors, top_bar.bottom, current));
             }
         }
-        if let Some(book) = self.book.as_ref() {
+        if let Some(book) = self.book.as_ref().filter(|_| !shelf) {
             found = self.search.show(ui.ctx(), top_bar.bottom, book, self.top, &colors).or(found);
         }
         if !self.show_recents {
@@ -704,7 +748,7 @@ impl eframe::App for App {
             self.bar_input = Some(Instant::now());
         }
         let on_bar = pointer.is_some_and(|p| p.y < top_bar.bottom);
-        if self.book.is_none() || self.bar_y < 40.0 {
+        if shelf || self.bar_y < 40.0 {
             self.bar_hidden = false;
         } else if self.bar_input.is_some_and(|at| at.elapsed() < BAR_INPUT) && self.bar_moved.abs() > 4.0 {
             if self.bar_moved < 0.0 {
@@ -732,6 +776,10 @@ impl eframe::App for App {
             Some(bar::Press::Open) => {
                 let ctx = ui.ctx().clone();
                 self.pick(&ctx);
+            }
+            Some(bar::Press::Library) => {
+                self.open_library();
+                ui.ctx().request_repaint();
             }
             Some(bar::Press::Recents) => self.toggle_recents(),
             Some(bar::Press::Search) => self.toggle_search(),

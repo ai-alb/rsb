@@ -86,7 +86,16 @@ pub struct Book {
     pub toc: Vec<TocEntry>,
     /// Chapters that could not be read or parsed.
     pub failed: usize,
+    /// Spine position of each chapter in `blocks`, in order (a spine file with nothing to show is no chapter).
+    pub spine: Vec<usize>,
+    /// Number of the first chapter in `blocks` within the whole book: 0 unless `partial`.
+    pub first_chapter: usize,
+    /// Only the chapters around the saved place were read; the whole book follows (`load.rs`).
+    pub partial: bool,
 }
+
+/// Spine files read on each side of the saved one before the rest of the book.
+const AROUND: usize = 3;
 
 struct Entry {
     method: u16,
@@ -207,7 +216,9 @@ pub fn resolve(base: &str, href: &str) -> String {
     parts.join("/")
 }
 
-pub fn open(data: &[u8]) -> Result<Book, &'static str> {
+/// Reads a book. `near` = (spine position, chapter number) of the saved place: only the files around it are read, and
+/// the result is `partial`. A short book, or a place that no longer fits the file, gives the whole book.
+pub fn open(data: &[u8], near: Option<(usize, usize)>) -> Result<Book, &'static str> {
     let zip = Zip::new(data).ok_or("Not a readable EPUB (zip) file.")?;
     let container = zip.text("META-INF/container.xml").ok_or("container.xml is missing.")?;
     let container = parse(&container).ok_or("container.xml is broken.")?;
@@ -233,7 +244,21 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
         .collect();
 
-    let mut book = Book { title, cover: None, blocks: Vec::new(), pictures: Vec::new(), links: Vec::new(), toc: Vec::new(), failed: 0 };
+    let items: Vec<roxmltree::Node> = opf.descendants().filter(|n| n.tag_name().name() == "itemref").collect();
+    let near = near.filter(|_| items.len() > 2 * AROUND + 1);
+    let window = near.map_or(0..items.len(), |(at, _)| at.saturating_sub(AROUND).min(items.len())..at.saturating_add(AROUND + 1).min(items.len()));
+    let mut book = Book {
+        title,
+        cover: None,
+        blocks: Vec::new(),
+        pictures: Vec::new(),
+        links: Vec::new(),
+        toc: Vec::new(),
+        failed: 0,
+        spine: Vec::new(),
+        first_chapter: 0,
+        partial: near.is_some(),
+    };
     let mut anchors: HashMap<(String, String), (usize, usize)> = HashMap::new();
     // Zip path -> picture index, so a repeated picture is stored once.
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
@@ -248,7 +273,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         })
         .collect();
     let sheets: HashMap<&str, StyleSheet> = css.iter().map(|(path, text)| (path.as_str(), StyleSheet::parse(text))).collect();
-    for item in opf.descendants().filter(|n| n.tag_name().name() == "itemref") {
+    for (position, item) in items.iter().enumerate().take(window.end).skip(window.start) {
         let path = item.attribute("idref").and_then(|id| manifest.get(id)).map(|href| resolve(base, href));
         let chapter = path
             .as_deref()
@@ -286,6 +311,7 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
                     );
                     if let Some(first) = book.blocks.get_mut(start) {
                         first.chapter_start = true;
+                        book.spine.push(position);
                         // A link to the file itself, or with an unknown id, lands at its start.
                         anchors.entry((file.to_owned(), String::new())).or_insert((start, start + 1));
                     }
@@ -307,6 +333,16 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .and_then(pictures::probe)
         .map(|p| p.data)
         .or_else(|| book.pictures.first().map(|p| p.data.clone()));
+    // The chapters before the window are not counted here: the saved chapter number gives the first one's.
+    if let Some((at, chapter)) = near.filter(|_| window.start > 0) {
+        match book.spine.iter().position(|&s| s == at).and_then(|k| chapter.checked_sub(k)) {
+            Some(first) => book.first_chapter = first,
+            None => return open(data, None),
+        }
+    }
+    if book.blocks.is_empty() && book.partial {
+        return open(data, None);
+    }
     if book.blocks.is_empty() {
         return Err("Nothing readable in this book.");
     }

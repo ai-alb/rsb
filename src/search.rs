@@ -149,6 +149,19 @@ impl Search {
         *self = Search::default();
     }
 
+    /// The book was replaced by the whole of it: block numbers changed, so the same words are searched again.
+    pub fn rerun(&mut self) {
+        self.hits.clear();
+        self.entries.clear();
+        self.height = 0.0;
+        self.cur = None;
+        self.reveal = None;
+        self.found.clear();
+        if !self.query.is_empty() {
+            self.typed = Some(Instant::now());
+        }
+    }
+
     /// The point is on the panel as last drawn.
     pub fn contains(&self, at: egui::Pos2) -> bool {
         self.rect.is_some_and(|r| r.contains(at))

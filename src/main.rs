@@ -15,6 +15,7 @@ mod inline;
 mod keys;
 mod left;
 mod library;
+mod load;
 mod look;
 mod marks;
 mod note;
@@ -95,6 +96,12 @@ struct App {
     history: Vec<usize>,
     /// Block to bring to the top again for a few frames after a jump: blocks above it get measured meanwhile.
     settle: Option<(usize, u8)>,
+    /// How far the top of block `top` is above the window's top.
+    into: f32,
+    /// `into` to restore with the next jump target (the whole book replacing the partial one).
+    hold: Option<f32>,
+    /// The whole book, being read on another thread while the partial one is shown.
+    rest: Option<load::Rest>,
     /// Smooth wheel scrolling.
     glide: scroll::Glide,
     /// Laid out blocks near the window.

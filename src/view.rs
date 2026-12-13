@@ -72,8 +72,9 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 }
 
 /// Lays out only the blocks near the screen; the blocks before and after them are one gap of the same height each.
-/// Returns the first block on screen.
-pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> usize {
+/// Returns the first block on screen and how far its top is above the window's top.
+/// `hold`: bring the `restore` block back that far above the top, not to the top.
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32) {
     let colors = theme::now();
     // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
     let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
@@ -85,6 +86,9 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
     let mut first = None;
     let mut used = HashSet::new();
     let spacing = ui.spacing().item_spacing.y;
+    // egui puts a target aligned to the top one item spacing below it.
+    let held = egui::vec2(0.0, hold.map_or(0.0, |h| h + spacing));
+    let mut into = 0.0;
     let origin = ui.cursor().top();
     let left = ui.cursor().left();
     // Extra height a chapter start adds: two spaces and the line.
@@ -224,9 +228,10 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
         };
         if first.is_none() && rect.bottom() > clip.top() + 1.0 {
             first = Some(i);
+            into = clip.top() - rect.top();
         }
         if restore == Some(i) {
-            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+            ui.scroll_to_rect_animation(rect.translate(held), Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
     }
     if hi < count {
@@ -235,12 +240,12 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
     // A jump target far from the window was not laid out: scroll to where it is reserved.
     if let (Some(rect), Some(r)) = (far_restore, restore) {
         if r < lo || r >= hi {
-            ui.scroll_to_rect_animation(rect, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+            ui.scroll_to_rect_animation(rect.translate(held), Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
         }
     }
     galleys.retain(|i, _| (lo..hi).contains(i));
     if textures.len() > TEXTURE_KEEP {
         textures.retain(|n, _| used.contains(n));
     }
-    first.unwrap_or(lo)
+    (first.unwrap_or(lo), into)
 }

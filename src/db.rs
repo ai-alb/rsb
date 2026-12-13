@@ -84,6 +84,11 @@ impl Db {
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         )
         .map_err(|e| e.to_string())?;
+        // Added in v0.57: the spine position of the reading place (null in older rows).
+        let has: i64 = c.query_row("SELECT COUNT(*) FROM pragma_table_info('books') WHERE name = 'spine'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if has == 0 {
+            c.execute("ALTER TABLE books ADD COLUMN spine INTEGER", []).map_err(|e| e.to_string())?;
+        }
         Ok(Db(c))
     }
 
@@ -94,6 +99,11 @@ impl Db {
     pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.0.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", params![key, value])?;
         Ok(())
+    }
+
+    /// The saved (chapter, spine position) of a book; None for a book not in the list.
+    pub fn place(&self, path: &str) -> rusqlite::Result<Option<(i64, Option<i64>)>> {
+        self.0.query_row("SELECT chapter, spine FROM books WHERE path = ?1", [path], |r| Ok((r.get(0)?, r.get(1)?))).optional()
     }
 
     /// Puts the book on top of the recent list. Returns the saved (chapter, block in chapter) and the stored cover.
@@ -111,8 +121,8 @@ impl Db {
     }
 
     /// Does nothing for a book that was removed from the list.
-    pub fn save(&self, path: &str, chapter: i64, block: i64, percent: i64) -> rusqlite::Result<()> {
-        self.0.execute("UPDATE books SET chapter = ?2, block = ?3, percent = ?4 WHERE path = ?1", params![path, chapter, block, percent])?;
+    pub fn save(&self, path: &str, chapter: i64, block: i64, percent: i64, spine: Option<i64>) -> rusqlite::Result<()> {
+        self.0.execute("UPDATE books SET chapter = ?2, block = ?3, percent = ?4, spine = ?5 WHERE path = ?1", params![path, chapter, block, percent, spine])?;
         Ok(())
     }
 

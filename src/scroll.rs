@@ -31,10 +31,6 @@ pub struct Glide {
 }
 
 impl Glide {
-    pub fn active(&self) -> bool {
-        self.active
-    }
-
     /// The content above the view grew by `by`: move with it. Returns the new offset.
     pub fn shift(&mut self, by: f32) -> f32 {
         self.pos += by;

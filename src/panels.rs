@@ -24,6 +24,10 @@ impl App {
         if self.bookmark_todo.is_some() {
             return;
         }
+        if book.partial {
+            self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+            return;
+        }
         let (chapter, block) = position(book, self.top);
         let held = self.bookmarks.iter().any(|m| m.chapter == chapter && m.block == block);
         self.flash = Some((Instant::now(), if held { bar::Flash::Removed } else { bar::Flash::Added }));
@@ -61,6 +65,10 @@ impl App {
                 return;
             }
             sidebar::Action::GoBookmark(i) => {
+                if self.book.as_ref().is_some_and(|b| b.partial) {
+                    self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+                    return;
+                }
                 let target = self.book.as_ref().zip(self.bookmarks.get(i)).map(|(book, m)| block_at(book, m.chapter, m.block));
                 if let Some(block) = target {
                     self.sidebar.open = false;
@@ -136,16 +144,17 @@ impl App {
     /// Brings `block` to the top.
     pub fn jump(&mut self, ctx: &egui::Context, block: usize) {
         self.restore = Some(block);
+        self.hold = None;
         self.settle = Some((block, SETTLE));
         self.glide.stop();
         ctx.request_repaint();
     }
 }
 
-/// Where block `top` is, as (chapter, block in chapter): this survives books read by a newer parser better
+/// Where block `top` is in the whole book, as (chapter, block in chapter): this survives books read by a newer parser better
 /// than one block number.
 pub fn position(book: &epub::Book, top: usize) -> (i64, i64) {
-    let (mut chapter, mut start) = (0, 0);
+    let (mut chapter, mut start) = (book.first_chapter as i64, 0);
     for (i, block) in book.blocks.iter().enumerate().take(top + 1) {
         if block.chapter_start && i > 0 {
             chapter += 1;
@@ -158,7 +167,7 @@ pub fn position(book: &epub::Book, top: usize) -> (i64, i64) {
 /// The block at a saved (chapter, block in chapter), kept inside that chapter.
 pub fn block_at(book: &epub::Book, chapter: i64, block: i64) -> usize {
     let starts: Vec<usize> = book.blocks.iter().enumerate().filter(|(i, b)| *i == 0 || b.chapter_start).map(|(i, _)| i).collect();
-    let n = (chapter.max(0) as usize).min(starts.len().saturating_sub(1));
+    let n = (chapter.max(0) as usize).saturating_sub(book.first_chapter).min(starts.len().saturating_sub(1));
     let start = starts.get(n).copied().unwrap_or(0);
     let end = starts.get(n + 1).copied().unwrap_or(book.blocks.len());
     (start + block.max(0) as usize).min(end.saturating_sub(1))

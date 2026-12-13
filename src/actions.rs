@@ -1,4 +1,4 @@
-//! Book session: opening a book, the reading position, the recent books, links, the file dialog.
+//! Book session: the reading position, the recent books, links, the file dialog. Opening a book: `load.rs`.
 
 use std::path::Path;
 use std::time::Instant;
@@ -9,58 +9,12 @@ use crate::panels::{block_at, position};
 use crate::{db, epub, fonts, look, pictures, recents, theme, App, HISTORY, START_SIZE};
 
 impl App {
-    pub fn open(&mut self, ctx: &egui::Context, path: &Path) {
-        self.save();
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-        let path = path.as_path();
-        let result = std::fs::read(path)
-            .map_err(|e| format!("Cannot read file: {e}"))
-            .and_then(|data| epub::open(&data).map_err(str::to_owned));
-        match result {
-            Ok(book) => {
-                if !self.cjk_loaded && (fonts::needs_cjk(&book.title) || book.blocks.iter().any(|b| fonts::needs_cjk(&b.text))) {
-                    self.cjk_loaded = fonts::load(ctx, true, look::font());
-                    // The new font works from the next frame: the blocks are laid out again then.
-                    self.fonts_new = true;
-                }
-                let title = if book.title.is_empty() { "rsbk".to_owned() } else { format!("{} - rsbk", book.title) };
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-                self.message = (book.failed > 0).then(|| (format!("{} chapter(s) could not be read.", book.failed), Instant::now()));
-                self.heights = vec![0.0; book.blocks.len()];
-                self.opened = self.opened.wrapping_add(1);
-                self.top = 0;
-                self.restore = None;
-                self.history.clear();
-                self.settle = None;
-                self.textures.clear();
-                self.galleys.clear();
-                self.glide = Default::default();
-                self.show_recents = false;
-                self.library = false;
-                self.note.dismiss();
-                self.search.reset();
-                self.path = Some(path.to_string_lossy().into_owned());
-                self.load_bookmarks();
-                let top = self.remember(&book);
-                self.book = Some(book);
-                self.saved = top;
-                if top > 0 {
-                    self.top = top;
-                    self.jump(ctx, top);
-                }
-                self.refresh_recents();
-            }
-            Err(e) => self.message = Some((e, Instant::now())),
-        }
-    }
-}
-
-impl App {
     /// Adds the book to the recent list, with its cover. Returns the block it was left at.
     pub fn remember(&mut self, book: &epub::Book) -> usize {
         let (Some(db), Some(path)) = (&self.db, &self.path) else { return 0 };
         let found = db.opened(path, &book.title).and_then(|(position, thumb)| {
-            if thumb.as_deref().is_none_or(pictures::outdated) {
+            // A partial book may not hold the cover: the whole book makes it (`load.rs`).
+            if !book.partial && thumb.as_deref().is_none_or(pictures::outdated) {
                 if let Some(png) = book.cover.as_deref().and_then(pictures::thumbnail) {
                     db.set_thumb(path, &png)?;
                 }
@@ -79,9 +33,14 @@ impl App {
     /// Writes the reading position of the open book.
     pub fn save(&mut self) {
         let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
+        // Nothing is written from a partial book: its percent would be wrong. The whole book is in shortly.
+        if book.partial {
+            return;
+        }
         let (chapter, block) = position(book, self.top);
         let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
-        if let Err(e) = db.save(path, chapter, block, percent as i64) {
+        let spine = book.spine.get((chapter.max(0) as usize).saturating_sub(book.first_chapter)).map(|&s| s as i64);
+        if let Err(e) = db.save(path, chapter, block, percent as i64, spine) {
             self.message = Some((format!("Cannot save the reading position: {e}"), Instant::now()));
         }
         self.saved = self.top;
@@ -171,7 +130,10 @@ impl App {
                 // No shell: the address is one argument. `epub::classify` lets only http, https and mailto through.
                 let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
             }
-            _ => self.message = Some(("Link target not available.".to_owned(), Instant::now())),
+            _ => {
+                let text = if book.partial { "Still loading the book." } else { "Link target not available." };
+                self.message = Some((text.to_owned(), Instant::now()));
+            }
         }
     }
 

@@ -13,6 +13,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.take_rest(ui.ctx());
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             let ctx = ui.ctx().clone();
@@ -134,7 +135,8 @@ impl eframe::App for App {
         let mut picked = None;
         let colors = theme::now();
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
-        let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
+        // Not known while only part of the book is in.
+        let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
         let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
@@ -254,6 +256,11 @@ impl eframe::App for App {
                         ui.ctx().request_repaint();
                     }
                 }
+                // Kept for the settle frames of this restore, then dropped.
+                let hold = self.hold;
+                if self.settle.is_none() {
+                    self.hold = None;
+                }
                 let margin = (ui.available_width() - width) / 2.0;
                 ui.horizontal_top(|ui| {
                     ui.add_space(margin);
@@ -261,10 +268,11 @@ impl eframe::App for App {
                         ui.set_width(width);
                         self.glide.column(ui.cursor().left(), width);
                         ui.spacing_mut().item_spacing.y = body * look::paragraph();
-                        let first = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, mark, &mut hits);
+                        let (first, into) = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, hold, mark, &mut hits);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
+                            self.into = into;
                         }
                     });
                 });

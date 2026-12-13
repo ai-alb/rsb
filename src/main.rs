@@ -27,8 +27,8 @@ const LINE: f32 = 1.6;
 const PARAGRAPH: f32 = 0.8;
 const TEXT_PCT: f32 = 80.0;
 const BACK_PCT: f32 = 60.0;
-/// Blocks this far (points) beyond the window are laid out too, so their real height is known before they scroll in
-/// (a height change above the window would shift the text on screen).
+/// Blocks this far (points) beyond the window are measured once, so their real height is known before they scroll in
+/// (a height change above the window would shift the text on screen). Measured blocks off screen cost nothing.
 const NEAR: f32 = 800.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
@@ -121,6 +121,7 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
         }
         let top = ui.cursor().top();
         let near = top < clip.bottom() + NEAR && top + guess > clip.top() - NEAR;
+        let visible = top < clip.bottom() && top + guess > clip.top();
         let rect = if !near {
             ui.allocate_space(egui::vec2(width, guess)).1
         } else if let Some((n, s)) = shown {
@@ -136,6 +137,9 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
                 }
                 None => ui.allocate_space(egui::vec2(width, guess)).1,
             }
+        } else if !visible && *height > 0.0 {
+            // Height known and not on screen: nothing to lay out or paint.
+            ui.allocate_space(egui::vec2(width, *height)).1
         } else {
             let format = egui::TextFormat {
                 font_id: egui::FontId::proportional(size),

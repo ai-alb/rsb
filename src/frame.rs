@@ -483,6 +483,10 @@ impl eframe::App for App {
             }
         }
         self.keep_settings(ui.ctx());
+        if let Some((block, byte)) = hits.word {
+            let (ctx, alt) = (ui.ctx().clone(), ui.input(|i| i.modifiers.alt));
+            self.read_from(&ctx, block, byte, alt);
+        }
         if let Some(link) = hits.click {
             let ctx = ui.ctx().clone();
             self.follow(&ctx, link);

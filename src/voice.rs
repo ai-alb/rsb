@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -19,6 +19,7 @@ use crate::names::Names;
 use crate::onnxpatch;
 use crate::phonemize::Phonemizer;
 use crate::scroll::Glide;
+use crate::sound::{play, silence, wav, Playing};
 
 /// Read aloud keeps the sentence this far down the view, as a share of its height (html `ttsScrollTo`: a quarter).
 const READ_LINE: f32 = 0.25;
@@ -79,6 +80,8 @@ struct Control {
     paused: AtomicBool,
     /// Sentences to move by; 0: none.
     skip: AtomicIsize,
+    /// A clicked place to go on from: its block and byte in the block text.
+    seek: Mutex<Option<(usize, usize)>>,
     /// The sentence being read: its block, its bytes in the block text, and whether the view may jump to it (the first
     /// one, or the one after Previous / Next).
     block: AtomicUsize,
@@ -140,6 +143,14 @@ impl Voice {
         self.control.skip.store(by, Ordering::Relaxed);
     }
 
+    /// Goes on from the word at byte `byte` of block `block`, also when paused.
+    pub fn seek(&self, block: usize, byte: usize) {
+        if let Ok(mut seek) = self.control.seek.lock() {
+            *seek = Some((block, byte));
+        }
+        self.control.paused.store(false, Ordering::Relaxed);
+    }
+
     pub fn toggle_pause(&self) {
         self.control.paused.fetch_xor(true, Ordering::Relaxed);
     }
@@ -149,15 +160,19 @@ impl Voice {
         self.job = None;
     }
 
-    /// Reads `blocks` (block number, text) on its own thread.
-    pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>) {
+    /// Reads `blocks` (block number, text) on its own thread, from block `top`, or from the word at byte `byte` of it.
+    pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>, top: usize, byte: Option<usize>) {
         self.stop();
         self.seen = 0;
         self.control = Arc::new(Control::default());
+        // A click starts as a jump within the reading.
+        if let Some(byte) = byte {
+            self.seek(top, byte);
+        }
         let (send, receive) = mpsc::channel();
         let (ctx, folder, control, voice) = (ctx.clone(), self.folder(), self.control.clone(), self.choice().id);
         std::thread::spawn(move || {
-            let _ = send.send(read_aloud(&folder, voice, &blocks, &control, &ctx));
+            let _ = send.send(read_aloud(&folder, voice, &blocks, top, &control, &ctx));
             ctx.request_repaint();
         });
         self.job = Some(receive);
@@ -232,7 +247,7 @@ pub fn place(reading: &mut Option<Reading>, seen: &mut bool, spot: Option<(f32, 
     }
 }
 
-fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &Control, ctx: &egui::Context) -> Result<(), String> {
+fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], top: usize, control: &Control, ctx: &egui::Context) -> Result<(), String> {
     let files = FILES.map(|name| folder.join(name));
     for file in &files {
         if !file.is_file() {
@@ -267,43 +282,45 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], control: &C
         .collect();
     let list = list.as_slice();
     std::thread::scope(|scope| {
-        let (ask, asked) = mpsc::channel::<(usize, f32)>();
+        let (ask, asked) = mpsc::channel::<Ask>();
         let (give, made) = mpsc::channel();
         // Ends when `ask` is dropped, at the end of `perform`.
         scope.spawn(move || {
-            for (from, speed) in asked {
-                if give.send(maker.make(list, from, speed)).is_err() {
+            for (from, speed, word) in asked {
+                let made = match word {
+                    Some(byte) => maker.jump(list, from, byte, speed),
+                    None => maker.make(list, from, speed),
+                };
+                if give.send(made).is_err() {
                     break;
                 }
             }
         });
-        perform(ask, made, list, control, ctx)
+        let start = list.partition_point(|s| s.block < top);
+        perform(ask, made, list, start, control, ctx)
     })
 }
 
-/// The WAV that Windows plays from. It is silenced before the memory goes, on every way out.
-struct Playing(Vec<u8>);
-
-impl Drop for Playing {
-    fn drop(&mut self) {
-        silence();
-    }
-}
+/// A call to make: its first sentence, the speed, and the clicked byte when it starts at a clicked word.
+type Ask = (usize, f32, Option<usize>);
 
 /// Plays the calls one after the other and does what the controls say. Each next call is asked for while one plays.
 fn perform(
-    ask: Sender<(usize, f32)>,
+    ask: Sender<Ask>,
     made: Receiver<Result<Chunk, String>>,
     list: &[Sentence],
+    start: usize,
     control: &Control,
     ctx: &egui::Context,
 ) -> Result<(), String> {
     let gone = || "the voice engine stopped".to_owned();
     // The sentence to read from, and the one that is heard.
-    let (mut at, mut now): (usize, usize) = (0, 0);
+    let (mut at, mut now): (usize, usize) = (start, start);
+    // The clicked byte the call at `at` starts from, until that call is taken.
+    let mut word: Option<usize> = None;
     // The call that starts at `at`, the one made ahead, and the start of the one that is being made.
     let (mut chunk, mut next): (Option<Chunk>, Option<Chunk>) = (None, None);
-    let mut asked: Option<usize> = None;
+    let mut asked: Option<(usize, Option<usize>)> = None;
     let mut began: Option<Instant> = None;
     let mut told: Option<usize> = None;
     // The view may jump to the sentence: the first one, or the one after Previous / Next.
@@ -341,11 +358,24 @@ fn perform(
             }
         }
     };
-    while !control.stop.load(Ordering::Relaxed) && at < list.len() {
+    while !control.stop.load(Ordering::Relaxed) {
+        let clicked = control.seek.lock().ok().and_then(|mut s| s.take());
+        if let Some((block, byte)) = clicked {
+            silence();
+            light(None);
+            // The sentence of the byte, or the first one after it.
+            at = list.partition_point(|s| (s.block, s.to) <= (block, byte)).min(list.len().saturating_sub(1));
+            now = at;
+            word = list.get(at).map(|s| if s.block == block { byte } else { 0 });
+            (chunk, next, began, jump) = (None, None, None, true);
+        }
+        if at >= list.len() {
+            break;
+        }
         loop {
             match made.try_recv() {
                 Ok(Ok(done)) => {
-                    if asked == Some(done.from) {
+                    if asked == Some((done.from, done.word)) {
                         asked = None;
                     }
                     next = Some(done);
@@ -355,15 +385,16 @@ fn perform(
                 Err(TryRecvError::Disconnected) => return Err(gone()),
             }
         }
-        if chunk.is_none() && next.as_ref().is_some_and(|c| c.from == at && c.speed == speed()) {
+        if chunk.is_none() && next.as_ref().is_some_and(|c| c.from == at && c.speed == speed() && c.word == word) {
             chunk = next.take();
+            word = None;
         }
         let by = control.skip.swap(0, Ordering::Relaxed);
         if by != 0 {
             silence();
             at = now.saturating_add_signed(by);
             now = at;
-            (chunk, began, jump) = (None, None, true);
+            (chunk, began, jump, word) = (None, None, true, None);
             continue;
         }
         let paused = control.paused.load(Ordering::Relaxed);
@@ -403,9 +434,9 @@ fn perform(
                 }
             }
             (None, _) => {
-                if asked != Some(at) {
-                    ask.send((at, speed())).map_err(|_| gone())?;
-                    asked = Some(at);
+                if asked != Some((at, word)) {
+                    ask.send((at, speed(), word)).map_err(|_| gone())?;
+                    asked = Some((at, word));
                 }
             }
         }
@@ -420,9 +451,9 @@ fn perform(
             continue;
         }
         if let Some(c) = &chunk {
-            if c.end < list.len() && asked != Some(c.end) && next.as_ref().is_none_or(|n| n.from != c.end || n.speed != speed()) {
-                ask.send((c.end, speed())).map_err(|_| gone())?;
-                asked = Some(c.end);
+            if c.end < list.len() && asked != Some((c.end, None)) && next.as_ref().is_none_or(|n| n.from != c.end || n.speed != speed() || n.word.is_some()) {
+                ask.send((c.end, speed(), None)).map_err(|_| gone())?;
+                asked = Some((c.end, None));
             }
         }
         std::thread::sleep(Duration::from_millis(30));
@@ -439,60 +470,3 @@ fn environment(dll: &Path) -> Result<&'static Environment, String> {
     let env = ort::init_from(dll).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())?;
     Ok(ENV.get_or_init(|| env))
 }
-
-/// A 16-bit mono WAV file in memory. `gain`: 1.0 = as the model made it.
-fn wav(wave: &[f32], gain: f32) -> Vec<u8> {
-    let size = (wave.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + wave.len() * 2);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + size).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&(RATE as u32).to_le_bytes());
-    out.extend_from_slice(&(RATE as u32 * 2).to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&size.to_le_bytes());
-    for s in wave {
-        out.extend_from_slice(&(((s * gain).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
-    out
-}
-
-#[cfg(windows)]
-#[link(name = "winmm")]
-extern "system" {
-    fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
-}
-
-/// Starts a WAV held in memory. The caller keeps it alive until `silence`.
-#[cfg(windows)]
-fn play(wav: &[u8]) -> Result<(), String> {
-    const SND_ASYNC: u32 = 0x0001;
-    const SND_NODEFAULT: u32 = 0x0002;
-    const SND_MEMORY: u32 = 0x0004;
-    // SAFETY: the pointer is a whole WAV image that lives until the sound is stopped.
-    let ok = unsafe { PlaySoundW(wav.as_ptr(), core::ptr::null(), SND_ASYNC | SND_MEMORY | SND_NODEFAULT) };
-    if ok == 0 {
-        Err("Windows could not play the sound".to_owned())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(windows)]
-fn silence() {
-    // SAFETY: a null sound stops the one that plays.
-    unsafe { PlaySoundW(core::ptr::null(), core::ptr::null(), 0) };
-}
-
-#[cfg(not(windows))]
-fn play(_wav: &[u8]) -> Result<(), String> {
-    Err("sound output is built for Windows only".to_owned())
-}
-
-#[cfg(not(windows))]
-fn silence() {}

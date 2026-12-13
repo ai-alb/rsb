@@ -218,6 +218,14 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
                     paint_lit(ui, &galley, pos, lead, &block.text, range, link_color);
                 }
                 egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
+                // A plain click on text, for read aloud.
+                if response.clicked() {
+                    if let Some(p) = response.interact_pointer_pos().filter(|p| inline::link_at(block, &galley, lead, *p - pos).is_none()) {
+                        let at = galley.cursor_from_pos(p - pos).index.0.saturating_sub(lead);
+                        let byte = block.text.char_indices().nth(at).map_or(block.text.len(), |(b, _)| b);
+                        hits.word = Some((i, byte));
+                    }
+                }
                 if block.spans.iter().any(|s| s.link.is_some()) {
                     let text_rect = galley.rect.translate(pos.to_vec2()).expand(6.0);
                     let link = |p: egui::Pos2| if text_rect.contains(p) { inline::link_at(block, &galley, lead, p - pos) } else { None };

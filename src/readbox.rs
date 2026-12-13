@@ -178,9 +178,24 @@ impl App {
             if book.partial {
                 self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
             } else {
-                let blocks = book.blocks.iter().enumerate().skip(self.top).map(|(i, b)| (i, b.text.clone())).collect();
+                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, b.text.clone())).collect();
                 self.voice.book = self.path.clone();
-                self.voice.start(ctx, blocks);
+                self.voice.start(ctx, blocks, self.top, None);
+            }
+        }
+    }
+
+    /// A click on a word (html `ttsClick`): while the voice reads or is paused it goes on from there; with Alt it starts there.
+    pub fn read_from(&mut self, ctx: &egui::Context, block: usize, byte: usize, alt: bool) {
+        if self.voice.busy() {
+            self.voice.seek(block, byte);
+        } else if let Some(book) = self.book.as_ref().filter(|_| alt) {
+            if book.partial {
+                self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+            } else {
+                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, b.text.clone())).collect();
+                self.voice.book = self.path.clone();
+                self.voice.start(ctx, blocks, block, Some(byte));
             }
         }
     }

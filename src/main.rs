@@ -34,6 +34,7 @@ mod scroll;
 mod search;
 mod settings;
 mod sidebar;
+mod sound;
 mod stress;
 mod tagger;
 mod theme;
@@ -170,6 +171,8 @@ struct App {
 struct Hits {
     /// Link clicked.
     click: Option<usize>,
+    /// Text clicked beside any link: its block and byte in the block text.
+    word: Option<(usize, usize)>,
     /// Note call-out under the pointer (nearest one).
     call: Option<note::Hit>,
 }

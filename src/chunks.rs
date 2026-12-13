@@ -26,6 +26,10 @@ const SHORT: usize = 80;
 /// Silence that `trim` keeps before the first sound and after the last, in milliseconds.
 const LEAD: usize = 40;
 const TAIL: usize = 120;
+/// Sentences before a clicked one that are made with it, so that it does not start flat.
+const CONTEXT: usize = 2;
+/// Seconds kept before a clicked word when the sound ahead of it is cut away.
+const CUT_LEAD: f32 = 0.03;
 /// The fade at the two cut edges, in milliseconds: a cut in the middle of a wave clicks.
 const FADE: usize = 5;
 
@@ -52,6 +56,8 @@ pub struct Chunk {
     pub end: usize,
     /// The speed it was made with: one made ahead is made again when the user has changed it.
     pub speed: f32,
+    /// The clicked byte the call starts from; None for a call of whole sentences.
+    pub word: Option<usize>,
     /// Where each sentence ends, in seconds of `samples`: tells which one is heard.
     marks: Vec<f32>,
     pub samples: Vec<f32>,
@@ -118,9 +124,89 @@ impl Maker {
                 }
             }
         }
+        let (samples, marks, words) = self.render(&list[from..end], &sounds, &ends, speed)?;
+        let paragraph_end = list.get(end).filter(same).is_none();
+        let pause = pause(&first.whole[first.from..list[end - 1].to], paragraph_end);
+        Ok(Chunk { from, end, speed, word: None, marks, samples, words, pause })
+    }
+
+    /// The call for a click on byte `byte` of the block of sentence `from`: the sentences before it are made with it, then the
+    /// sound ahead of the clicked word is cut away. It plays to the end of that sentence.
+    pub fn jump(&mut self, list: &[Sentence], from: usize, byte: usize, speed: f32) -> Result<Chunk, String> {
+        let Some(&s) = list.get(from) else { return Err("no sentence to read".to_owned()) };
+        let found = words::text_words(&s.whole[s.from..s.to]);
+        let rel = byte.saturating_sub(s.from);
+        // The clicked word: the one at the byte or after it, else the last one.
+        let Some(&(a, _)) = found.iter().find(|&&(_, b)| b > rel).or(found.last()) else {
+            let mut chunk = self.make(list, from, speed)?;
+            chunk.word = Some(byte);
+            return Ok(chunk);
+        };
+        let target = s.from + a;
+        let mut lo = from.saturating_sub(CONTEXT);
+        // Too many phonemes for one call: the oldest sentence goes first.
+        let (sounds, ends) = loop {
+            let mut text = String::new();
+            let mut ends = Vec::new();
+            let mut sounds = Vec::new();
+            for p in &list[lo..=from] {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(p.whole[p.from..p.to].trim());
+                sounds = self.sounds(&text);
+                ends.push(sounds.len());
+            }
+            if sounds.len() <= FULL || lo == from {
+                break (sounds, ends);
+            }
+            lo += 1;
+        };
+        // The words are timed against the text of each sentence without the white space around it, as it was said.
+        let parts: Vec<Sentence> = list[lo..=from]
+            .iter()
+            .map(|p| {
+                let text = &p.whole[p.from..p.to];
+                let start = p.from + (text.len() - text.trim_start().len());
+                Sentence { from: start, to: start + text.trim().len(), ..*p }
+            })
+            .collect();
+        let (mut samples, _, mut timed) = self.render(&parts, &sounds, &ends, speed)?;
+        match timed.iter().position(|w| w.block == s.block && w.from == target) {
+            Some(k) => {
+                let cut = (((timed[k].start - CUT_LEAD).max(0.0) * RATE as f32) as usize).min(samples.len());
+                samples.drain(..cut);
+                let n = (RATE * FADE / 1000).min(samples.len());
+                for (i, v) in samples.iter_mut().take(n).enumerate() {
+                    *v *= i as f32 / n as f32;
+                }
+                timed.drain(..k);
+                let gone = cut as f32 / RATE as f32;
+                for w in &mut timed {
+                    w.start = (w.start - gone).max(0.0);
+                }
+            }
+            // No word times from the model: the sentence from the clicked word, on its own (html `ttsSentences`).
+            None => {
+                let rest = Sentence { from: target, ..s };
+                let sounds = self.sounds(&s.whole[target..s.to]);
+                let ends = [sounds.len()];
+                (samples, _, timed) = self.render(&[rest], &sounds, &ends, speed)?;
+            }
+        }
+        let end = from + 1;
+        let paragraph_end = list.get(end).is_none_or(|n| n.block != s.block);
+        let pause = pause(&s.whole[s.from..s.to], paragraph_end);
+        let marks = vec![samples.len() as f32 / RATE as f32];
+        Ok(Chunk { from, end, speed, word: Some(byte), marks, samples, words: timed, pause })
+    }
+
+    /// The sound of the sentences `parts`, whose phonemes are `sounds`, with where each one ends and when each word starts.
+    /// `ends`: the phonemes up to the end of each sentence.
+    fn render(&mut self, parts: &[Sentence], sounds: &[(char, i64)], ends: &[usize], speed: f32) -> Result<(Vec<f32>, Vec<f32>, Vec<Timed>), String> {
         let total = sounds.len().max(1) as f32;
-        let ids = g2p::pack(&sounds);
-        let (samples, marks, words) = if ids.len() > 2 {
+        let ids = g2p::pack(sounds);
+        let made = if ids.len() > 2 {
             // The phonemes of the call: `pack` may cut a long sentence.
             let kept = ids.len() - 2;
             let (wave, frames) = synthesize(&mut self.session, ids, self.voice, speed)?;
@@ -140,7 +226,7 @@ impl Maker {
                 .collect();
             let mut timed = Vec::new();
             if !at.is_empty() {
-                for (k, s) in list[from..end].iter().enumerate() {
+                for (k, s) in parts.iter().enumerate() {
                     let lo = if k == 0 { 0 } else { ends[k - 1] };
                     let (lo, hi) = (lo.min(kept), ends[k].min(kept));
                     let text = &s.whole[s.from..s.to];
@@ -172,9 +258,7 @@ impl Maker {
         } else {
             (Vec::new(), vec![0.0; ends.len()], Vec::new())
         };
-        let paragraph_end = list.get(end).filter(same).is_none();
-        let pause = pause(&first.whole[first.from..list[end - 1].to], paragraph_end);
-        Ok(Chunk { from, end, speed, marks, samples, words, pause })
+        Ok(made)
     }
 }
 

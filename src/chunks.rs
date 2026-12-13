@@ -29,6 +29,8 @@ const TAIL: usize = 120;
 /// Extra silence the call gets inside, seconds, by the mark that ends the part. The model's own stop at a mark is short.
 /// Placeholder values until the user has listened.
 const ELLIPSIS: f32 = 0.55;
+/// Width in ms of the window that looks for the quietest moment of a stop.
+const QUIET: usize = 10;
 fn gap(mark: char) -> f32 {
     match mark {
         '.' | '!' | '?' | '\u{2026}' => 0.30,
@@ -271,7 +273,7 @@ impl Maker {
                 }
             }
             // Silence to add at the stops of the text: (second in the call, length in seconds). Only when the sound is the whole text.
-            let gaps = if !at.is_empty() && kept == sounds.len() { stops(sounds, &at, offset, seconds) } else { Vec::new() };
+            let gaps = if !at.is_empty() && kept == sounds.len() { stops(sounds, &at, offset, seconds, &samples) } else { Vec::new() };
             let (samples, marks, timed) = widen(samples, marks, timed, gaps);
             (samples, marks, timed)
         } else {
@@ -377,8 +379,8 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
 /// Where silence goes: in the middle of the model's own stop at each run of marks (`.` `,` `;` `:` `!` `?` `…` a dash), found by the
 /// phonemes, so that no word is cut. A run with `…` or two full stops gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
 /// is left to the pause after the call. Token `j` of the sounds is token `j + 1` of the call (the pad comes first) and sounds from
-/// `at[j + 1]` to `at[j + 2]`.
-fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32) -> Vec<(f32, f32)> {
+/// `at[j + 1]` to `at[j + 2]`. The silence goes at the quietest moment of that token (`quietest`).
+fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32, samples: &[f32]) -> Vec<(f32, f32)> {
     let mark = |c: char| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\u{2026}' | '\u{2014}' | '\u{2013}');
     let mut out = Vec::new();
     let mut j = 0;
@@ -398,13 +400,38 @@ fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32) -> Vec<(
             let length = if dots >= 2 || run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
             if let (Some(&from), Some(&to)) = (at.get(j + 1), at.get(end + 2)) {
                 if length > 0.0 {
-                    out.push((((from + to) / 2.0 - offset).clamp(0.0, seconds), length));
+                    // `starts` took `AHEAD` off for the highlight: the silence needs the true places, else it lands in the word before.
+                    let (from, to) = (((from + AHEAD) - offset).clamp(0.0, seconds), ((to + AHEAD) - offset).clamp(0.0, seconds));
+                    out.push((quietest(samples, from, to), length));
                 }
             }
         }
         j = end + 1;
     }
     out
+}
+
+/// The quietest moment between seconds `from` and `to`: the middle of the `QUIET` ms window with the least sound in it. The model's own
+/// stop is not always silent, and a cut in the sound of the word before is heard. The middle of the span when it is shorter than the window.
+fn quietest(samples: &[f32], from: f32, to: f32) -> f32 {
+    let rate = RATE as f32;
+    let window = RATE * QUIET / 1000;
+    let middle = (from + to) / 2.0;
+    let (a, b) = ((from * rate) as usize, ((to * rate) as usize).min(samples.len()));
+    if window == 0 || b < a + window {
+        return middle;
+    }
+    let mut best = (f32::MAX, middle);
+    let mut k = a;
+    while k + window <= b {
+        let energy: f32 = samples[k..k + window].iter().map(|s| s.abs()).sum();
+        let centre = (k + window / 2) as f32 / rate;
+        if energy < best.0 || (energy == best.0 && (centre - middle).abs() < (best.1 - middle).abs()) {
+            best = (energy, centre);
+        }
+        k += window / 2;
+    }
+    best.1
 }
 
 /// The sound with silence put in at the given seconds. Marks (ends of sentences) and word starts move with it: a word that starts

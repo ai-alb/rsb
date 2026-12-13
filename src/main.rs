@@ -12,17 +12,21 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-/// Defaults of the old html (`DEF`): size 28, width 960, text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
+/// Defaults of the old html (`DEF`): size 28, width 960 (text column 904), text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
 const BODY_SIZE: f32 = 28.0;
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
 /// Space above and below the line between chapters (html `.ch` padding).
 const CHAPTER_END: f32 = 240.0;
 const CHAPTER_HEAD: f32 = 260.0;
-const WIDTH: f32 = 960.0;
+/// Text column of the old html: `#book` 960 px minus 2 x 28 px side padding.
+const WIDTH: f32 = 904.0;
 const LINE: f32 = 1.6;
 const PARAGRAPH: f32 = 0.8;
 const TEXT_PCT: f32 = 80.0;
 const BACK_PCT: f32 = 60.0;
+/// Blocks this far (points) beyond the window are laid out too, so their real height is known before they scroll in
+/// (a height change above the window would shift the text on screen).
+const NEAR: f32 = 800.0;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
@@ -111,7 +115,7 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
             ui.add_space(1.0 + CHAPTER_HEAD);
         }
         let top = ui.cursor().top();
-        let near = top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0;
+        let near = top < clip.bottom() + NEAR && top + guess > clip.top() - NEAR;
         let rect = if !near {
             ui.allocate_space(egui::vec2(width, guess)).1
         } else if let Some((n, s)) = shown {

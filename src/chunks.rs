@@ -321,7 +321,7 @@ fn abbreviation(before: &str, after: &str) -> bool {
     let from = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(k, c)| k + c.len_utf8());
     let word = before[from..].trim_start_matches(['"', '\'', '(', '[', '\u{201C}', '\u{2018}']).trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']);
     let Some(body) = word.strip_suffix('.') else { return false };
-    if TITLES.contains(&body.to_lowercase().as_str()) {
+    if TITLES.contains(&body.to_lowercase().as_str()) || crate::abbr::keeps(body, after.trim_start().chars().next()) {
         return true;
     }
     let parts: Vec<&str> = body.split('.').collect();

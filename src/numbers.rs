@@ -35,6 +35,10 @@ fn under1000(mut n: usize, out: &mut Vec<String>) {
         out.push(ONES[n / 100].to_owned());
         out.push("hundred".to_owned());
         n %= 100;
+        // British: one hundred and five.
+        if n > 0 {
+            out.push("and".to_owned());
+        }
     }
     if n >= 20 {
         out.push(TENS[n / 10].to_owned());
@@ -65,6 +69,10 @@ pub fn cardinal(digits: &str) -> Vec<String> {
         at += len;
         len = 3;
         if group > 0 {
+            // British: two thousand and five (not before a hundreds group: two thousand one hundred).
+            if k == 0 && group < 100 && !out.is_empty() {
+                out.push("and".to_owned());
+            }
             under1000(group, &mut out);
             if k > 0 {
                 out.push(SCALES[k].to_owned());
@@ -92,17 +100,12 @@ pub fn ordinal(mut words: Vec<String>) -> Vec<String> {
     words
 }
 
-/// Four digits as a year: 1984 - nineteen eighty-four, 1905 - nineteen oh five, 1900 - nineteen hundred, 2005 - two thousand and five
-/// (the "and" is not in the html: British).
+/// Four digits as a year: 1984 - nineteen eighty-four, 1905 - nineteen oh five, 1900 - nineteen hundred, 2005 - two thousand and five.
 pub fn year(digits: &str) -> Vec<String> {
     let n: usize = digits.parse().unwrap_or(0);
     let (high, low) = (n / 100, n % 100);
     if high == 0 || (high % 10 == 0 && low < 10) {
-        let mut out = cardinal(digits);
-        if high != 0 && low > 0 {
-            out.insert(out.len() - 1, "and".to_owned());
-        }
-        return out;
+        return cardinal(digits);
     }
     let mut out = cardinal(&high.to_string());
     match low {

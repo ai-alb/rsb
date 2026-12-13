@@ -1,0 +1,129 @@
+//! Four digits: a year ("nineteen eighty-four") or an amount ("two thousand one hundred and twenty")? Not in the html, which says year
+//! for every four digits. The sentence round the number decides, as text normalisation for speech does: the non-standard word
+//! classes of Sproat et al. 2001 (a four digit number next to a month is a year), Festival's notes (1100 meters is eleven hundred or
+//! one thousand one hundred), and US patent 10395654 (an address number is read in pairs, a count is not). Small word lists, no model.
+//! An amount gets a comma (`2,120`), which `numbers::get_number` reads as a whole number.
+
+/// A year follows these: `in 2005`, `since 1990`, `by 2120`. With one of them 1000 to 2999 is a year.
+const BEFORE_YEAR: &[&str] = &["in", "since", "until", "till", "by", "during", "circa", "c", "year", "from", "before", "after", "between", "early", "late", "mid"];
+/// An amount follows these: `about 1500`, `over 2005`.
+const BEFORE_AMOUNT: &[&str] = &["about", "around", "approximately", "roughly", "nearly", "almost", "over", "under", "some", "only", "estimated"];
+const MONTHS: &[&str] = &[
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "jan", "feb", "mar",
+    "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+];
+/// A year comes before these: `300 BC`.
+const ERAS: &[&str] = &["ad", "bc", "bce", "ce"];
+/// An amount comes before these: `2120 copies`, `1500 km`.
+const UNITS: &[&str] = &[
+    "people", "persons", "men", "women", "children", "kids", "copies", "books", "words", "pages", "items", "units", "users", "votes", "voters",
+    "members", "students", "soldiers", "troops", "employees", "workers", "jobs", "houses", "homes", "cars", "dollars", "pounds", "euros", "cents",
+    "pence", "years", "months", "weeks", "days", "hours", "minutes", "seconds", "miles", "mile", "km", "kilometres", "kilometers", "metres",
+    "meters", "feet", "foot", "yards", "inches", "cm", "mm", "kg", "kilograms", "grams", "tons", "tonnes", "lbs", "litres", "liters", "ml",
+    "calories", "kcal", "kb", "mb", "gb", "hz", "watts", "volts", "degrees", "percent", "per", "times", "points", "steps", "calls", "cases",
+    "deaths", "ships", "planes", "tanks", "species", "stars", "acres", "hectares", "barrels", "bytes", "views", "likes",
+];
+
+/// The text with every four-digit number that is an amount written with a comma, so that it is not read as a year.
+pub fn fix_years(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 4);
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        // The whole run of digits is looked at once.
+        let mut end = i;
+        while end < c.len() && c[end].is_ascii_digit() {
+            end += 1;
+        }
+        let alone = i == 0 || !joined_before(c[i - 1]);
+        if alone && end - i == 4 && c[i] != '0' && amount(&c, i, end) {
+            out.push(c[i]);
+            out.push(',');
+            out.extend(&c[i + 1..end]);
+        } else {
+            out.extend(&c[i..end]);
+        }
+        i = end;
+    }
+    out
+}
+
+/// The character before a number that makes it part of something else: a letter, a decimal point, a time, a date, a price, a code.
+fn joined_before(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, ',' | '.' | ':' | '/' | '-' | '\u{2013}' | '$' | '\u{a3}' | '\u{20ac}' | '#' | '+' | '_')
+}
+
+/// The four digits `c[start..end]` are an amount, not a year.
+fn amount(c: &[char], start: usize, end: usize) -> bool {
+    let n: u32 = c[start..end].iter().collect::<String>().parse().unwrap_or(0);
+    let after = c.get(end).copied();
+    // `2005/06`, `10:30`, `1980's`: left to the old way.
+    if matches!(after, Some(':' | '/' | '_' | '\'' | '\u{2019}')) {
+        return false;
+    }
+    // `2005-10-12`, `1,250`, `1.5`.
+    if matches!(after, Some('-' | '\u{2013}' | ',' | '.')) && c.get(end + 1).is_some_and(|x| x.is_ascii_digit()) {
+        return false;
+    }
+    let letters = c[end..].iter().take_while(|x| x.is_ascii_lowercase()).count();
+    if c.get(end + letters).is_some_and(|x| x.is_alphanumeric()) {
+        return false;
+    }
+    if letters > 0 {
+        // `1990s` and `1500th` stay; `1500m` is an amount.
+        let suffix: String = c[end..end + letters].iter().collect();
+        return !matches!(suffix.as_str(), "s" | "st" | "nd" | "rd" | "th");
+    }
+    !is_year(n, word_before(c, start).as_deref(), word_after(c, end).as_deref())
+}
+
+/// The word before the number or after it decides. Without a word that says, 1100 to 2099 is a year.
+fn is_year(n: u32, before: Option<&str>, after: Option<&str>) -> bool {
+    if after.is_some_and(|w| UNITS.contains(&w)) {
+        return false;
+    }
+    if after.is_some_and(|w| ERAS.contains(&w)) || before.is_some_and(|w| MONTHS.contains(&w)) {
+        return true;
+    }
+    if before.is_some_and(|w| BEFORE_AMOUNT.contains(&w)) {
+        return false;
+    }
+    if before.is_some_and(|w| BEFORE_YEAR.contains(&w)) {
+        return (1000..=2999).contains(&n);
+    }
+    (1100..=2099).contains(&n)
+}
+
+/// The letters before the number, with white space and one full stop between: `in`, `c.`. None after other marks (`(`, `,`).
+fn word_before(c: &[char], start: usize) -> Option<String> {
+    let mut k = start;
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    if k > 0 && c[k - 1] == '.' {
+        k -= 1;
+    }
+    let end = k;
+    while k > 0 && c[k - 1].is_alphabetic() {
+        k -= 1;
+    }
+    (k < end).then(|| c[k..end].iter().collect::<String>().to_lowercase())
+}
+
+/// The letters after the number, after white space.
+fn word_after(c: &[char], end: usize) -> Option<String> {
+    let mut k = end;
+    while k < c.len() && c[k].is_whitespace() {
+        k += 1;
+    }
+    let from = k;
+    while k < c.len() && c[k].is_alphabetic() {
+        k += 1;
+    }
+    (k > from).then(|| c[from..k].iter().collect::<String>().to_lowercase())
+}

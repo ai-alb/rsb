@@ -158,10 +158,18 @@ fn clean(book: &Book, block: &Block, strip: bool) -> Option<Block> {
     }
     let mut text = String::new();
     let mut spans: Vec<Span> = Vec::new();
-    for span in &block.spans {
+    // A link may be cut into several spans (`[<sup>1</sup>]`): judge its whole text, as html `a.textContent`.
+    let mut run: Option<(usize, bool)> = None;
+    for (i, span) in block.spans.iter().enumerate() {
         let part = &block.text[span.start..span.end];
         let points = span.link.is_some_and(|l| !matches!(book.links.get(l), Some(Link::Url(_))));
-        if points && (span.back || is_back(part)) {
+        if points && run.is_none_or(|(l, _)| Some(l) != span.link) {
+            let link = span.link.unwrap_or_default();
+            let same = block.spans[i..].iter().take_while(|s| s.link == span.link);
+            let whole: String = same.clone().map(|s| &block.text[s.start..s.end]).collect();
+            run = Some((link, same.clone().any(|s| s.back) || is_back(&whole)));
+        }
+        if points && run.is_some_and(|(_, back)| back) {
             continue;
         }
         let start = text.len();

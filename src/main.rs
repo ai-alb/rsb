@@ -268,7 +268,7 @@ impl App {
     }
 
     /// Bookmarks the first block on screen, or removes the bookmark there.
-    fn toggle_bookmark(&mut self) {
+    fn toggle_bookmark(&mut self, ctx: &egui::Context) {
         let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
         let (chapter, block) = position(book, self.top);
         let title = sidebar::Sidebar::current(book, self.top).map_or_else(|| format!("Chapter {}", chapter + 1), |i| book.toc[i].title.clone());
@@ -282,6 +282,8 @@ impl App {
             }
         }
         self.load_bookmarks();
+        // Draw the result at once; the frames that follow end it (see `FLASH`).
+        ctx.request_repaint();
     }
 
     /// Something was clicked in the left panel.
@@ -401,12 +403,14 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
-            self.toggle_bookmark();
+            let ctx = ui.ctx().clone();
+            self.toggle_bookmark(&ctx);
         }
         // The bookmark button shows its result for a moment.
         let flash = self.flash.and_then(|(at, ok)| (at.elapsed() < FLASH).then_some(ok));
         match flash {
-            Some(_) => ui.ctx().request_repaint_after(FLASH),
+            // Frame after frame until it ends: one timed repaint was lost, the tick stayed until the pointer moved.
+            Some(_) => ui.ctx().request_repaint(),
             None => self.flash = None,
         }
         // Back: B or Alt + Left, to where the last link was clicked.
@@ -552,7 +556,10 @@ impl eframe::App for App {
                     self.sidebar.toggle();
                 }
             }
-            Some(bar::Press::Bookmark) => self.toggle_bookmark(),
+            Some(bar::Press::Bookmark) => {
+                let ctx = ui.ctx().clone();
+                self.toggle_bookmark(&ctx);
+            }
             Some(bar::Press::Open) => {
                 let ctx = ui.ctx().clone();
                 self.pick(&ctx);

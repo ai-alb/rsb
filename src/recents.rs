@@ -28,6 +28,8 @@ pub enum Action {
     OpenFolder,
     ClearCovers,
     ResetSettings,
+    /// The gear button of the library.
+    Settings,
 }
 
 /// By (path, large).
@@ -44,14 +46,13 @@ pub struct Panel {
     /// Library view: covers in a grid (else a list) and their size, 1.0 = `library::COVER`. Kept in the database.
     pub grid: bool,
     pub scale: f32,
-    /// The library settings popup is open; which button waits for a second press (0 none, 1 covers, 2 reset).
-    pub settings_open: bool,
-    pub armed: u8,
+    /// Where the library's gear button was last drawn.
+    pub gear: Option<egui::Rect>,
 }
 
 impl Default for Panel {
     fn default() -> Panel {
-        Panel { list: Vec::new(), covers: HashMap::new(), confirm: false, popup_rect: None, grid: true, scale: 1.0, settings_open: false, armed: 0 }
+        Panel { list: Vec::new(), covers: HashMap::new(), confirm: false, popup_rect: None, grid: true, scale: 1.0, gear: None }
     }
 }
 

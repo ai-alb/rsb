@@ -1,5 +1,5 @@
 //! The library: the start page, also shown over the open book by its bar button. Covers from the top left, as a grid or a
-//! list, with a size slider and a settings popup; the key help and the buttons at the bottom (user 2026-12-13; differs
+//! list, with a size slider and the settings gear; the key help and the buttons at the bottom (user 2026-12-13; differs
 //! from the html `#hello`).
 
 use std::ops::RangeInclusive;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, Stroke, StrokeKind};
 
 use crate::db::{Db, Recent};
-use crate::icons::Icons;
+use crate::icons::{self, Icons};
 use crate::keys::{self, Action as KeyAction};
 use crate::recents::{self, Action, Covers, Panel};
 use crate::theme::{self, Colors};
@@ -36,25 +36,18 @@ const KEY_H: f32 = 12.0 * theme::ZOOM * 1.35 + 6.0;
 const KEY_PAD: f32 = 6.0 * theme::ZOOM;
 const ITEM_GAP: f32 = 16.0;
 const LINE_GAP: f32 = 6.0;
-/// Width of the settings popup.
-const POPUP: f32 = 340.0;
-const POPUP_PAD: f32 = 14.0;
-
-/// `reading`: a book is open behind the library.
-pub fn show(panel: &mut Panel, ui: &mut egui::Ui, icons: &Icons, colors: &Colors, reading: Option<&str>) -> Option<Action> {
+/// `reading`: a book is open behind the library. `settings_open`: the settings window is up (its gear is marked).
+pub fn show(panel: &mut Panel, ui: &mut egui::Ui, icons: &Icons, colors: &Colors, reading: Option<&str>, settings_open: bool) -> Option<Action> {
     let mut action = None;
     // The bottom and top parts first: the covers take what is left.
     if let Some(a) = bottom(ui, colors, reading.is_some()) {
         action = Some(a);
     }
-    let gear = top(panel, ui, colors);
-    if let Some(a) = shelf(panel, ui, icons, colors, reading) {
+    if let Some(a) = top(panel, ui, icons, colors, settings_open) {
         action = Some(a);
     }
-    if panel.settings_open {
-        if let Some(a) = settings(panel, ui, colors, gear) {
-            action = Some(a);
-        }
+    if let Some(a) = shelf(panel, ui, icons, colors, reading) {
+        action = Some(a);
     }
     action
 }
@@ -70,15 +63,15 @@ pub fn put(ui: &mut egui::Ui, text: &str, font: egui::FontId, width: f32, rows: 
     ui.painter().galley(rect.min, galley, ink);
 }
 
-/// The bar on top: Grid / List, the size slider, and the Settings button at the right end. Returns the Settings button's box.
-fn top(panel: &mut Panel, ui: &mut egui::Ui, colors: &Colors) -> egui::Rect {
+/// The bar on top: Grid / List, the size slider, and the settings gear at the right end.
+fn top(panel: &mut Panel, ui: &mut egui::Ui, icons: &Icons, colors: &Colors, settings_open: bool) -> Option<Action> {
     let font = widgets::font(13.0 * theme::ZOOM);
     let pad = egui::vec2(10.0, 5.0) * theme::ZOOM;
-    let height = line_height(13.0 * theme::ZOOM) + 2.0 * pad.y + 2.0 * EDGE;
+    let height = (line_height(13.0 * theme::ZOOM) + 2.0 * pad.y).max(icons::BOX) + 2.0 * EDGE;
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(GAP as i8, EDGE as i8));
-    let mut gear = egui::Rect::NOTHING;
+    let mut action = None;
     egui::Panel::top("library bar").exact_size(height).frame(frame).show_separator_line(false).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0 * theme::ZOOM;
             for (label, is_grid) in [("Grid", true), ("List", false)] {
                 let (fill, edge) = if panel.grid == is_grid { (theme::ACCENT.gamma_multiply(0.2), theme::ACCENT) } else { (Color32::TRANSPARENT, colors.line) };
@@ -90,17 +83,16 @@ fn top(panel: &mut Panel, ui: &mut egui::Ui, colors: &Colors) -> egui::Rect {
             ui.label(egui::RichText::new("Size").font(font.clone()).color(colors.fg.gamma_multiply(0.7)));
             crate::display::slider(ui, 150.0 * theme::ZOOM, &mut panel.scale, &SCALE, 0.05);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (fill, edge) = if panel.settings_open { (theme::ACCENT.gamma_multiply(0.2), theme::ACCENT) } else { (Color32::TRANSPARENT, colors.line) };
-                let response = widgets::button(ui, "Settings", font.clone(), pad, 6.0 * theme::ZOOM, None, fill, edge, colors.fg);
-                gear = response.rect;
+                let tip = format!("Settings ({})", keys::text(keys::get(KeyAction::Settings)));
+                let response = icons::button(ui, &icons.gear, &tip, settings_open, None, colors);
+                panel.gear = Some(response.rect);
                 if response.clicked() {
-                    panel.settings_open = !panel.settings_open;
-                    panel.armed = 0;
+                    action = Some(Action::Settings);
                 }
             });
         });
     });
-    gear
+    action
 }
 
 /// The covers, from the top left, scrolling when they do not fit.
@@ -356,37 +348,7 @@ fn bottom(ui: &mut egui::Ui, colors: &Colors, reading: bool) -> Option<Action> {
     action
 }
 
-/// The settings popup under the Settings button: the data folder, the stored covers, every setting.
-fn settings(panel: &mut Panel, ui: &egui::Ui, colors: &Colors, gear: egui::Rect) -> Option<Action> {
-    let mut action = None;
-    let screen = ui.ctx().content_rect();
-    let at = egui::pos2((gear.right() - POPUP).max(screen.left() + 8.0), gear.bottom() + 6.0);
-    let frame = egui::Frame::new()
-        .fill(colors.ui)
-        .stroke(Stroke::new(1.0, colors.border))
-        .corner_radius(10.0 * theme::ZOOM)
-        .inner_margin(egui::Margin::same(POPUP_PAD as i8))
-        .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) });
-    let wide = POPUP - 2.0 * POPUP_PAD;
-    let area = egui::Area::new(egui::Id::unique("library settings")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-        frame.show(ui, |ui| {
-            ui.set_width(wide);
-            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            put(ui, "Library settings", widgets::bold(14.0 * theme::ZOOM), wide, 1, colors.fg);
-            ui.add_space(12.0);
-            action = settings_rows(ui, &mut panel.armed, colors, wide);
-        });
-    });
-    // A press outside the popup closes it; the Settings button toggles it.
-    let pressed = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
-    if pressed.is_some_and(|p| !area.response.rect.contains(p) && !gear.contains(p)) {
-        panel.settings_open = false;
-        panel.armed = 0;
-    }
-    action
-}
-
-/// The rows of the library settings, in the popup and in the settings window: the data folder, the cover cache, the
+/// The library rows of the settings window: the data folder, the cover cache, the
 /// reset. `armed`: the button that waits for its second press (1 covers, 2 reset; the settings window uses 3 for its
 /// key reset), one at a time.
 pub fn settings_rows(ui: &mut egui::Ui, armed: &mut u8, colors: &Colors, wide: f32) -> Option<Action> {

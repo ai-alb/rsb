@@ -1,5 +1,5 @@
-//! The settings window (user 2026-12-13): the shortcut editor and the library settings. The gear button in the book bar
-//! and the Settings key open it. The look is Claude's pick, modelled on the library settings popup (not in the html).
+//! The settings window (user 2026-12-13): the shortcut editor and the library settings. The gear button in the book bar,
+//! the gear in the library and the Settings key open it, under the gear. The look is Claude's pick (not in the html).
 
 use eframe::egui::{self, Color32, Stroke};
 
@@ -10,8 +10,8 @@ use crate::{library, recents, scroll, widgets};
 
 const WIDTH: f32 = 460.0;
 const PAD: f32 = 14.0;
-/// Space between the window and the edge of the app window.
-const MARGIN: f32 = 24.0;
+/// Least space between the window and the edge of the app window.
+const MARGIN: f32 = 8.0;
 const CLOSE: f32 = 28.0 * ZOOM;
 /// Key button width in the editor.
 const KEY_BUTTON: f32 = 150.0 * ZOOM;
@@ -81,7 +81,8 @@ impl Prefs {
         self.open && self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, icons: &Icons, colors: &Colors) -> Option<Request> {
+    /// `corner`: where the window's top right corner goes, just under the gear.
+    pub fn show(&mut self, ctx: &egui::Context, corner: egui::Pos2, icons: &Icons, colors: &Colors) -> Option<Request> {
         if !self.open {
             self.rect = None;
             return None;
@@ -110,10 +111,10 @@ impl Prefs {
         }
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 2.0 * MARGIN).max(240.0);
-        let room = (screen.height() - 2.0 * MARGIN).max(160.0);
+        let room = (screen.bottom() - corner.y - MARGIN).max(160.0);
         let inner = width - 2.0 * (PAD + 1.0);
         let wide = inner - scroll::BAR_WIDTH - 4.0;
-        let at = egui::pos2(screen.center().x - width / 2.0, screen.top() + MARGIN);
+        let at = egui::pos2((corner.x - width).max(screen.left() + MARGIN), corner.y);
         let frame = egui::Frame::new()
             .fill(colors.ui)
             .stroke(Stroke::new(1.0, colors.border))

@@ -257,6 +257,11 @@ impl App {
             recents::Action::Forget(path) => self.db.as_ref().map(|db| db.forget(&path)),
             recents::Action::Clear => self.db.as_ref().map(|db| db.clear()),
             recents::Action::ClearCovers => self.db.as_ref().map(|db| db.clear_thumbs()),
+            recents::Action::Settings => {
+                self.prefs.toggle();
+                ctx.request_repaint();
+                return;
+            }
             recents::Action::OpenFolder => {
                 if let Err(e) = std::process::Command::new("explorer").arg(db::Db::folder()).spawn() {
                     self.message = Some((format!("Cannot open the data folder: {e}"), Instant::now()));
@@ -440,8 +445,6 @@ impl App {
         self.display.open = false;
         self.sidebar.open = false;
         self.show_recents = false;
-        self.recents.settings_open = false;
-        self.recents.armed = 0;
         // The bar is in view again on return.
         self.bar_hidden = false;
         self.bar_gone = 0.0;
@@ -666,9 +669,10 @@ impl eframe::App for App {
             }
         }
         // A press outside the settings window closes it; the gear button toggles it.
+        let gear = if shelf { self.recents.gear } else { top_bar.settings };
         if self.prefs.open {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
-            if at.is_some_and(|p| !self.prefs.contains(p) && !top_bar.settings.is_some_and(|r| r.contains(p))) {
+            if at.is_some_and(|p| !self.prefs.contains(p) && !gear.is_some_and(|r| r.contains(p))) {
                 self.prefs.close();
             }
         }
@@ -684,7 +688,7 @@ impl eframe::App for App {
             }
             if shelf {
                 let reading = self.path.as_deref().filter(|_| self.book.is_some());
-                picked = self.icons.as_ref().and_then(|icons| library::show(&mut self.recents, ui, icons, &colors, reading));
+                picked = self.icons.as_ref().and_then(|icons| library::show(&mut self.recents, ui, icons, &colors, reading, self.prefs.open));
                 return;
             }
             let Some(book) = self.book.as_ref() else { return };
@@ -780,8 +784,14 @@ impl eframe::App for App {
         if !self.show_recents {
             self.recents.popup_rect = None;
         }
-        // The settings window lies over everything, the library too.
-        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), icons, &colors)) {
+        // The settings window lies over everything, the library too, its right edge under the gear. In the book the
+        // bar may have slid away: the window keeps its place.
+        let screen = ui.ctx().content_rect();
+        let corner = match (shelf, self.recents.gear) {
+            (true, Some(gear)) => egui::pos2(gear.right(), gear.bottom() + 6.0),
+            _ => egui::pos2(top_bar.settings.map_or(screen.right() - 14.0, |r| r.right()), top_bar.bottom + 6.0),
+        };
+        match self.icons.as_ref().and_then(|icons| self.prefs.show(ui.ctx(), corner, icons, &colors)) {
             Some(prefs::Request::Keys) => self.save_keys(),
             Some(prefs::Request::Library(action)) => picked = Some(action),
             None => {}

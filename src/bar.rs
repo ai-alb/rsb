@@ -12,6 +12,13 @@ const HEIGHT: f32 = 56.0;
 const PERCENT_WIDTH: f32 = 9.0 * 13.0 * theme::ZOOM;
 const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
 const GAP: f32 = 4.0 * theme::ZOOM;
+/// Left margin of the search button (html `#bq`), after the hairline that splits the groups.
+const SEARCH_MARGIN: f32 = 8.0 * theme::ZOOM;
+/// Space after the percent, besides the usual gap: html 8 (`#pct` margin) + 4 (gap) + 8 (`#bq` margin) = 24 px in all,
+/// the 4 px of the empty theme button slot (`#qt`) in between included.
+const TO_SEARCH: f32 = PERCENT_GAP + GAP + SEARCH_MARGIN;
+/// Hairline before the search button: 7 px left of it, 7 px short of its top and bottom (html 8a `#bq::before`).
+const HAIRLINE: f32 = 7.0 * theme::ZOOM;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Press {
@@ -80,7 +87,8 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
             if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {
                 out.press = Some(Press::Open);
             }
-            let right = PERCENT_WIDTH + PERCENT_GAP + 2.0 * (icons::BOX + GAP) + if state.has_recents { icons::BOX + GAP } else { 0.0 };
+            // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`).
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + 2.0 * icons::BOX + if state.has_recents { icons::BOX + GAP } else { 0.0 };
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -98,15 +106,16 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
                 let shown = state.left.map_or_else(|| format!("{p}%"), |m| format!("{m} min \u{b7} {p}%"));
                 ui.painter().text(percent.right_center(), egui::Align2::RIGHT_CENTER, shown, widgets::font(13.0 * theme::ZOOM), ink);
             }
-            ui.add_space(PERCENT_GAP);
+            ui.add_space(TO_SEARCH);
+            let search = icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors);
+            let x = search.rect.left() - HAIRLINE;
+            ui.painter().vline(x, egui::Rangef::new(search.rect.top() + HAIRLINE, search.rect.bottom() - HAIRLINE), egui::Stroke::new(1.0, colors.sep));
+            if search.clicked() {
+                out.press = Some(Press::Search);
+            }
             if icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors).clicked() {
                 out.press = Some(Press::Display);
             }
-            ui.add_space(GAP);
-            if icons::button(ui, &icons.find, "Search in book (/)", state.search_open, None, colors).clicked() {
-                out.press = Some(Press::Search);
-            }
-            ui.add_space(GAP);
             if state.has_recents {
                 let response = icons::button(ui, &icons.recent, "Recent books (O)", state.recents_open, None, colors);
                 out.recents = Some(response.rect);

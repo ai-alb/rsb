@@ -263,7 +263,8 @@ impl Sidebar {
         let side = 10.0 * theme::ZOOM;
         let gap = 4.0 * theme::ZOOM;
         let font = widgets::font(12.0 * theme::ZOOM);
-        let pad = egui::vec2(8.0 * theme::ZOOM, 4.0 * theme::ZOOM);
+        // Taller than html (4 px), so that tabs and filter box are easy to hit.
+        let pad = egui::vec2(8.0 * theme::ZOOM, 8.0 * theme::ZOOM);
         let radius = 6.0 * theme::ZOOM;
         ui.add_space(9.0 * theme::ZOOM);
         let half = ((ui.available_width() - 2.0 * side - gap) / 2.0).max(1.0);
@@ -289,7 +290,7 @@ impl Sidebar {
             ui.horizontal(|ui| {
                 ui.add_space(side);
                 let room = (ui.available_width() - side).max(1.0);
-                let frame = egui::Frame::new().fill(colors.bg).stroke(Stroke::new(1.0, colors.border)).corner_radius(radius).inner_margin(egui::Margin::symmetric(10, 5));
+                let frame = egui::Frame::new().fill(colors.bg).stroke(Stroke::new(1.0, colors.border)).corner_radius(radius).inner_margin(egui::Margin::symmetric(10, 8));
                 frame.show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)

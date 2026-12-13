@@ -208,7 +208,7 @@ fn wheel_steps(ui: &egui::Ui) -> i32 {
     if notches == 0.0 {
         return 0;
     }
-    let id = ui.id().with("theme wheel");
+    let id = ui.scope_id().with("theme wheel");
     let whole = ui.data_mut(|d| {
         let kept = d.get_temp_mut_or_default::<f32>(id);
         *kept += notches;

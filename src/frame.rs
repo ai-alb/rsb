@@ -402,7 +402,10 @@ impl eframe::App for App {
                 self.search.close();
                 self.display.open = !self.display.open;
             }
-            Some(bar::Press::Voice) => self.voice.test(ui.ctx()),
+            Some(bar::Press::Voice) => {
+                let text = self.book.as_ref().map_or_else(String::new, |b| b.blocks.iter().skip(self.top).take(20).map(|b| b.text.as_str()).collect::<Vec<_>>().join(" "));
+                self.voice.test(ui.ctx(), text);
+            }
             Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}
         }

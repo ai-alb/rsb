@@ -201,7 +201,7 @@ impl Prefs {
                     ui.add_space(12.0);
                     library::put(ui, "Read aloud", widgets::bold(14.0 * ZOOM), wide, 1, colors.fg);
                     ui.add_space(12.0);
-                    library::put(ui, "Voice folder: onnxruntime.dll and paradee.onnx.", small.clone(), wide, 2, muted);
+                    library::put(ui, "Voice folder: the model and dictionary files.", small.clone(), wide, 2, muted);
                     ui.add_space(4.0);
                     library::put(ui, &voice.folder().to_string_lossy(), small.clone(), wide, 3, colors.fg.gamma_multiply(0.9));
                     ui.add_space(8.0);

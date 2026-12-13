@@ -10,6 +10,7 @@ mod display;
 mod epub;
 mod fonts;
 mod frame;
+mod g2p;
 mod icons;
 mod inline;
 mod keys;

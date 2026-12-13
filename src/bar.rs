@@ -167,7 +167,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             if search.clicked() {
                 out.press = Some(Press::Search);
             }
-            if icons::button(ui, &icons.voice, "Voice test", state.voice_busy, None, colors).clicked() {
+            if icons::button(ui, &icons.voice, "Read from here", state.voice_busy, None, colors).clicked() {
                 out.press = Some(Press::Voice);
             }
             let display = icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors);

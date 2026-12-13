@@ -1,5 +1,6 @@
-//! Read aloud, first step: a fixed sentence through `onnxruntime.dll` and Paradee, both from the `tts` folder.
+//! Read aloud, so far: the text from the top of the screen through Paradee, all files from the voice folder.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::OnceLock;
@@ -10,17 +11,14 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::db::Db;
+use crate::g2p::{self, Json};
 
 /// Samples per second of the model's audio.
 const RATE: usize = 24_000;
 /// Position of `bf_isabella` in the voice list of the model's `config.json`.
 const VOICE: i64 = 1;
-/// Phoneme ids of the test sentence, with the 0 pad at both ends:
-/// ɹˈiːd əlˈWd ɪz ɹˈɛdi. ðˈɪs ɪz ðə vˈYs ju ʧˈQz, spˈiːkɪŋ at nˈɔːməl spˈiːd.
-const TEST: &[i64] = &[0, 123, 156, 51, 158, 46, 16, 83, 54, 156, 39, 46, 16, 102, 68, 16, 123, 156, 86, 46, 51, 4, 16, 81, 156, 102, 61, 16, 102, 68, 16, 81, 83, 16, 64, 156, 41, 61, 16, 52, 63, 16, 133, 156, 33, 68, 3, 16, 61, 58, 156, 51, 158, 53, 102, 112, 16, 43, 62, 16, 56, 156, 76, 158, 55, 83, 54, 16, 61, 58, 156, 51, 158, 46, 4, 0];
-
 /// The files the voice needs in its folder.
-pub const FILES: [&str; 2] = ["onnxruntime.dll", "paradee.onnx"];
+pub const FILES: [&str; 5] = ["onnxruntime.dll", "paradee.onnx", "config.json", "gb_gold.json", "gb_silver.json"];
 /// ONNX Runtime allows one environment per process: it is made once and kept.
 static ENV: OnceLock<Environment> = OnceLock::new();
 
@@ -40,8 +38,8 @@ impl Voice {
         self.job.is_some()
     }
 
-    /// Speaks the test sentence on its own thread. A press while it runs does nothing.
-    pub fn test(&mut self, ctx: &egui::Context) {
+    /// Speaks the start of `text` on its own thread. A press while it runs does nothing.
+    pub fn test(&mut self, ctx: &egui::Context, text: String) {
         if self.busy() {
             return;
         }
@@ -49,7 +47,7 @@ impl Voice {
         let ctx = ctx.clone();
         let folder = self.folder();
         std::thread::spawn(move || {
-            let _ = send.send(speak(&folder));
+            let _ = send.send(speak(&folder, &text));
             ctx.request_repaint();
         });
         self.job = Some(receive);
@@ -67,14 +65,25 @@ impl Voice {
     }
 }
 
-fn speak(folder: &Path) -> Result<(), String> {
-    let [dll, model] = FILES.map(|name| folder.join(name));
-    for file in [&dll, &model] {
+fn speak(folder: &Path, text: &str) -> Result<(), String> {
+    let files = FILES.map(|name| folder.join(name));
+    for file in &files {
         if !file.is_file() {
             return Err(format!("file not found: {}", file.display()));
         }
     }
-    let wave = synthesize(&dll, &model)?;
+    let [dll, model, config, gold, silver] = files;
+    let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
+    let mut words = HashMap::new();
+    g2p::add_words(&mut words, &read(&gold)?);
+    g2p::add_words(&mut words, &read(&silver)?);
+    let Json::Obj(mut config) = g2p::parse(&mut read(&config)?.chars().peekable(), 0) else { return Err("config.json is not readable".to_owned()) };
+    let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
+    let ids = g2p::ids(text, &words, &vocab);
+    if ids.len() < 3 {
+        return Err("no words to read here".to_owned());
+    }
+    let wave = synthesize(&dll, &model, ids)?;
     play(&wav(trim(&wave)))
 }
 
@@ -88,11 +97,11 @@ fn environment(dll: &Path) -> Result<&'static Environment, String> {
     Ok(ENV.get_or_init(|| env))
 }
 
-fn synthesize(dll: &Path, model: &Path) -> Result<Vec<f32>, String> {
+fn synthesize(dll: &Path, model: &Path, input: Vec<i64>) -> Result<Vec<f32>, String> {
     let env = environment(dll)?;
     let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
     let mut session = builder.commit_from_file(model).map_err(|e| e.to_string())?;
-    let ids = Tensor::from_array(([1usize, TEST.len()], TEST.to_vec())).map_err(|e| e.to_string())?;
+    let ids = Tensor::from_array(([1usize, input.len()], input)).map_err(|e| e.to_string())?;
     let speed = Tensor::from_array(([1usize], vec![1.0f32])).map_err(|e| e.to_string())?;
     let voice = Tensor::from_array(([1usize], vec![VOICE])).map_err(|e| e.to_string())?;
     let out = session.run(ort::inputs!["input_ids" => ids, "speed" => speed, "voice" => voice]).map_err(|e| e.to_string())?;

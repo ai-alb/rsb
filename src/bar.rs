@@ -8,9 +8,6 @@ use crate::look;
 use crate::theme::{self, Colors};
 use crate::widgets;
 
-/// `--sol-violet`: the border of the voice box (html `#bar #tvw`).
-const VIOLET: egui::Color32 = egui::Color32::from_rgb(0x6c, 0x71, 0xc4);
-
 /// Bar height in points: the button plus 6 px of padding above and below (zoomed), and the line.
 pub const HEIGHT: f32 = 56.0;
 /// Room for the time left and the percent ("99 min · 100%"), and the space after it.
@@ -34,7 +31,7 @@ pub enum Press {
     Recents,
     Search,
     Display,
-    /// The waveform button: opens the read aloud dialog (and the voice box does too).
+    /// The waveform button: opens the read aloud dialog.
     Voice,
     /// Read aloud / Pause / Resume.
     Play,
@@ -66,9 +63,6 @@ pub struct State<'a> {
     pub paused: bool,
     /// The read aloud dialog is open.
     pub read_open: bool,
-    /// The voice in use: full name (tooltip), short name (voice box).
-    pub voice_name: &'a str,
-    pub voice_short: &'a str,
     pub settings_open: bool,
     /// Index of the current theme (`look::THEMES`).
     pub theme: usize,
@@ -84,10 +78,6 @@ pub struct Out {
     pub theme_hover: bool,
     /// Themes to step this frame (the wheel over the theme button): down = forward, up = back.
     pub theme_wheel: i32,
-    /// The pointer is on the voice box: the wheel is its, not the book's.
-    pub voice_hover: bool,
-    /// Voices to step this frame (the wheel over the voice box): down = next.
-    pub voice_wheel: i32,
     /// Lower edge of the bar: the panels start here.
     pub bottom: f32,
     /// Lower edge of the part of the bar still in view: the contents panel starts here (html `#tt` padding follows the bar).
@@ -141,15 +131,6 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             if icons::button(ui, &icons.library, "Library", false, None, colors).clicked() {
                 out.press = Some(Press::Library);
-            }
-            // After Open, before the title (html `#tvw`, order in the markup 333).
-            let voice = voice_box(ui, state, colors);
-            if voice.clicked() {
-                out.press = Some(Press::Voice);
-            }
-            if voice.hovered() {
-                out.voice_hover = true;
-                out.voice_wheel = wheel_steps(ui, "voice wheel");
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
             let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
@@ -242,27 +223,6 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
     out.bottom = panel.response.rect.bottom() + hidden;
     out.visible = panel.response.rect.bottom();
     out
-}
-
-/// The voice box (html `#tvw`, CSS 18-20 and 213-216): the short voice name and a chevron in a violet outline. Padding 4 px
-/// above and below, 8 left and 22 right; at most 170 px wide.
-fn voice_box(ui: &mut egui::Ui, state: &State, colors: &Colors) -> egui::Response {
-    let font = widgets::font(14.0 * theme::ZOOM);
-    let (pad, right, most) = (egui::vec2(8.0, 4.0) * theme::ZOOM, 22.0 * theme::ZOOM, 170.0 * theme::ZOOM);
-    let label = widgets::text(ui, state.voice_short, font, most - pad.x - right - 2.0, 1);
-    let size = egui::vec2((label.size().x + pad.x + right + 2.0).min(most), label.size().y + 2.0 * pad.y + 2.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let edge = theme::blend(VIOLET, colors.border, 0.5);
-    ui.painter().rect(rect, 6.0 * theme::ZOOM, colors.bg, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
-    let at = egui::pos2(rect.left() + 1.0 + pad.x, rect.center().y - label.size().y / 2.0);
-    ui.painter().galley(at, label, colors.fg);
-    // The chevron: a 6 px square, right and bottom edges 1.5 px, turned 45 degrees, its centre 2 px above the box centre.
-    let (c, arm) = (egui::pos2(rect.right() - 8.0 * theme::ZOOM - 3.0 * theme::ZOOM, rect.center().y - 2.0 * theme::ZOOM), 4.24 * theme::ZOOM);
-    let stroke = egui::Stroke::new(1.5 * theme::ZOOM, colors.fg.gamma_multiply(0.7));
-    let tip = c + egui::vec2(0.0, arm);
-    ui.painter().line_segment([c + egui::vec2(-arm, 0.0), tip], stroke);
-    ui.painter().line_segment([tip, c + egui::vec2(arm, 0.0)], stroke);
-    response.on_hover_text(format!("Voice: {}. Scroll the wheel over it to change the voice. Click for the read aloud settings.", state.voice_name))
 }
 
 /// Whole wheel notches this frame, down = +1, up = -1. A touchpad's small steps add up until they make a notch.

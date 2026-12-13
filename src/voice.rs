@@ -22,16 +22,14 @@ use crate::scroll::Glide;
 const READ_LINE: f32 = 0.25;
 /// Samples per second of the model's audio.
 const RATE: usize = 24_000;
-/// A voice of the model: its position in the voice list of `config.json`, its name in the dialog, and the short form the bar
-/// shows (html `shortVoice`: name cut to 3 letters + `..`, then gender and region).
+/// A voice of the model: its position in the voice list of `config.json` and its name in the dialog.
 pub struct Choice {
     pub id: i64,
     pub name: &'static str,
-    pub short: &'static str,
 }
 
-/// `bf_isabella` only for now (user 2026-12-13); `af_heart` comes with its dictionaries.
-pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, female)", short: "Isa.. (F, UK)" }];
+/// `bf_isabella` only (user 2026-12-13: `af_heart` dropped).
+pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, female)" }];
 /// What the dialog lets the user set (html `#rsp`, `#rvl`).
 pub const SPEED: RangeInclusive<f32> = 0.5..=2.0;
 pub const VOLUME: RangeInclusive<f32> = 0.0..=100.0;
@@ -112,11 +110,6 @@ impl Voice {
 
     pub fn choice(&self) -> &'static Choice {
         &VOICES[self.pick.min(VOICES.len() - 1)]
-    }
-
-    /// Wheel over the voice box: down = the next voice (html `#tvb` wheel).
-    pub fn step(&mut self, by: i32) {
-        self.pick = (self.pick as i32 + by).clamp(0, VOICES.len() as i32 - 1) as usize;
     }
 
     pub fn paused(&self) -> bool {

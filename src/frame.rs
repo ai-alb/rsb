@@ -150,7 +150,7 @@ impl eframe::App for App {
         // Not known while only part of the book is in.
         let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, voice_name: self.voice.choice().name, voice_short: self.voice.choice().short, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -255,7 +255,7 @@ impl eframe::App for App {
             if room != 0.0 {
                 moved = Some(self.glide.shift(room));
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || top_bar.voice_hover || self.readbox.hovered(ui.ctx()) || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.readbox.hovered(ui.ctx()) || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.
@@ -391,10 +391,6 @@ impl eframe::App for App {
             let n = look::THEMES.len() as i32;
             look::set_theme((look::theme() as i32 + top_bar.theme_wheel).rem_euclid(n) as usize);
             theme::apply(ui.ctx());
-        }
-        // The wheel over the voice box: down = the next voice.
-        if top_bar.voice_wheel != 0 {
-            self.voice.step(top_bar.voice_wheel);
         }
         // Another book: the reading ends.
         if self.voice.busy() && self.voice.book != self.path {

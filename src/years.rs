@@ -7,7 +7,7 @@
 /// A year follows these: `in 2005`, `since 1990`, `by 2120`. With one of them 1000 to 2999 is a year.
 const BEFORE_YEAR: &[&str] = &["in", "since", "until", "till", "by", "during", "circa", "c", "year", "from", "before", "after", "between", "early", "late", "mid"];
 /// An amount follows these: `about 1500`, `over 2005`.
-const BEFORE_AMOUNT: &[&str] = &["about", "around", "approximately", "roughly", "nearly", "almost", "over", "under", "some", "only", "estimated"];
+const BEFORE_AMOUNT: &[&str] = &["about", "around", "approximately", "roughly", "nearly", "almost", "over", "under", "some", "only", "estimated", "than", "cost", "costs", "paid", "pay", "sold", "earned", "scored", "worth", "plus", "minus"];
 const MONTHS: &[&str] = &[
     "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "jan", "feb", "mar",
     "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
@@ -21,7 +21,7 @@ const UNITS: &[&str] = &[
     "pence", "years", "months", "weeks", "days", "hours", "minutes", "seconds", "miles", "mile", "km", "kilometres", "kilometers", "metres",
     "meters", "feet", "foot", "yards", "inches", "cm", "mm", "kg", "kilograms", "grams", "tons", "tonnes", "lbs", "litres", "liters", "ml",
     "calories", "kcal", "kb", "mb", "gb", "hz", "watts", "volts", "degrees", "percent", "per", "times", "points", "steps", "calls", "cases",
-    "deaths", "ships", "planes", "tanks", "species", "stars", "acres", "hectares", "barrels", "bytes", "views", "likes",
+    "deaths", "ships", "planes", "tanks", "species", "stars", "acres", "hectares", "barrels", "bytes", "views", "likes", "each", "apiece", "more", "fewer", "less", "total",
 ];
 
 /// The text with every four-digit number that is an amount written with a comma, so that it is not read as a year.
@@ -79,7 +79,57 @@ fn amount(c: &[char], start: usize, end: usize) -> bool {
         let suffix: String = c[end..end + letters].iter().collect();
         return !matches!(suffix.as_str(), "s" | "st" | "nd" | "rd" | "th");
     }
-    !is_year(n, word_before(c, start).as_deref(), word_after(c, end).as_deref())
+    // `March 12, 2120` is a year.
+    if date_before(c, start) {
+        return false;
+    }
+    let after_word = word_after(c, end);
+    // `1500 to 2000 people`: both are amounts.
+    if after_word.as_deref() == Some("to") && range_amount(c, end) {
+        return true;
+    }
+    !is_year(n, word_before(c, start).as_deref(), after_word.as_deref())
+}
+
+/// `to`, then four digits that a unit follows, come after `c[end..]` (which starts at the word `to`).
+fn range_amount(c: &[char], end: usize) -> bool {
+    let mut k = end;
+    while k < c.len() && c[k].is_whitespace() {
+        k += 1;
+    }
+    k += 2;
+    while k < c.len() && c[k].is_whitespace() {
+        k += 1;
+    }
+    let from = k;
+    while k < c.len() && c[k].is_ascii_digit() {
+        k += 1;
+    }
+    k - from == 4 && word_after(c, k).is_some_and(|w| UNITS.contains(&w.as_str()))
+}
+
+/// A month and a day with a comma come before the number: `March 12, `, `12 March, `, `March, `.
+fn date_before(c: &[char], start: usize) -> bool {
+    let mut k = start;
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    if k == 0 || c[k - 1] != ',' {
+        return false;
+    }
+    k -= 1;
+    if word_before(c, k).is_some_and(|w| MONTHS.contains(&w.as_str())) {
+        return true;
+    }
+    // The day may end in st, nd, rd, th.
+    while k > 0 && c[k - 1].is_ascii_lowercase() {
+        k -= 1;
+    }
+    let day_end = k;
+    while k > 0 && c[k - 1].is_ascii_digit() {
+        k -= 1;
+    }
+    day_end - k >= 1 && day_end - k <= 2 && word_before(c, k).is_some_and(|w| MONTHS.contains(&w.as_str()))
 }
 
 /// The word before the number or after it decides. Without a word that says, 1100 to 2099 is a year.

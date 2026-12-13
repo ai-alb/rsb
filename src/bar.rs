@@ -62,6 +62,8 @@ pub struct Out {
     pub press: Option<Press>,
     /// Lower edge of the bar: the panels start here.
     pub bottom: f32,
+    /// Lower edge of the part of the bar still in view: the contents panel starts here (html `#tt` padding follows the bar).
+    pub visible: f32,
     /// Where the recent books button is.
     pub recents: Option<egui::Rect>,
     /// Where the contents button is.
@@ -158,5 +160,6 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
     });
     // The panels under the bar stay where they are when the bar slides away (html `--bh`).
     out.bottom = panel.response.rect.bottom() + hidden;
+    out.visible = panel.response.rect.bottom();
     out
 }

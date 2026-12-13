@@ -676,7 +676,7 @@ impl eframe::App for App {
         // The panels lie over the book.
         let mut side = None;
         if let Some(icons) = self.icons.as_ref() {
-            side = self.sidebar.show(ui.ctx(), top_bar.bottom, self.book.as_ref(), self.top, &self.bookmarks, icons, &colors);
+            side = self.sidebar.show(ui.ctx(), top_bar.visible, self.book.as_ref(), self.top, &self.bookmarks, icons, &colors);
             if self.show_recents {
                 let current = self.path.as_deref().filter(|_| self.book.is_some());
                 picked = picked.or(self.recents.popup(ui.ctx(), icons, &colors, top_bar.bottom, current));

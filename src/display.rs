@@ -106,7 +106,7 @@ impl Display {
                     ui.label(egui::RichText::new("Font").font(widgets::bold(TEXT)));
                     ui.add_space(NAME_GAP);
                     let mut font = look::font();
-                    egui::ComboBox::from_id_salt("font").selected_text(fonts::NAMES[font]).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("font").selected_text(fonts::NAMES[font]).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
                         for (i, name) in fonts::NAMES.iter().enumerate() {
                             ui.selectable_value(&mut font, i, *name);
                         }
@@ -121,7 +121,7 @@ impl Display {
                         look::Alignment::Left => "Left",
                         look::Alignment::Justified => "Justified",
                     };
-                    egui::ComboBox::from_id_salt("alignment").selected_text(name(align)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("alignment").selected_text(name(align)).width(ui.available_width() - 8.0).popup_style(egui::style::StyleModifier::new(list_style(colors))).show_ui(ui, |ui| {
                         for a in [look::Alignment::Book, look::Alignment::Left, look::Alignment::Justified] {
                             ui.selectable_value(&mut align, a, name(a));
                         }
@@ -151,6 +151,37 @@ impl Display {
             layout: (*size - size_before).abs() > f32::EPSILON || differs(look::WIDTH) || differs(look::LINE) || differs(look::PARAGRAPH),
             colors: differs(look::TEXT) || differs(look::BACK),
             font: differs(look::FONT),
+        }
+    }
+}
+
+/// The font and alignment lists as the html picker draws them (CSS 295-300): rounded panel, 4 px padding, rows 7 x 10 px with a 6 px
+/// radius, a light tint under the pointer, the accent tint (24 %) on the chosen row. The popup has its own style, so it is set here.
+fn list_style(colors: &Colors) -> impl Fn(&mut egui::Style) + Send + Sync + 'static {
+    let (fill, border, fg) = (colors.ui, colors.border, colors.fg);
+    move |style: &mut egui::Style| {
+        style.override_font_id = Some(widgets::font(TEXT));
+        style.spacing.menu_margin = egui::Margin::same((4.0 * theme::ZOOM).round() as i8);
+        style.spacing.item_spacing = egui::Vec2::ZERO;
+        style.spacing.button_padding = egui::vec2(10.0 * theme::ZOOM, 7.0 * theme::ZOOM);
+        let radius: egui::CornerRadius = RADIUS.into();
+        let visuals = &mut style.visuals;
+        visuals.menu_corner_radius = (10.0 * theme::ZOOM).into();
+        visuals.window_fill = fill;
+        visuals.window_stroke = Stroke::new(1.0, border);
+        visuals.selection.bg_fill = theme::ACCENT.gamma_multiply(0.24);
+        visuals.selection.stroke = Stroke::new(1.0, fg);
+        for (state, tint) in [
+            (&mut visuals.widgets.inactive, Color32::TRANSPARENT),
+            (&mut visuals.widgets.hovered, fg.gamma_multiply(0.14)),
+            (&mut visuals.widgets.active, fg.gamma_multiply(0.14)),
+        ] {
+            state.weak_bg_fill = tint;
+            state.bg_fill = tint;
+            state.bg_stroke = Stroke::NONE;
+            state.fg_stroke = Stroke::new(1.0, fg);
+            state.corner_radius = radius;
+            state.expansion = 0.0;
         }
     }
 }

@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, Stroke};
 use crate::db::Bookmark;
 use crate::epub::Book;
 use crate::icons::Icons;
+use crate::scroll::Glide;
 use crate::theme::{self, Colors};
 use crate::widgets;
 
@@ -69,6 +70,8 @@ pub struct Sidebar {
     leave: Option<Instant>,
     /// Open by a bookmark press only: when it opened. It hides after `POP_SHOWN`, unless the user clicks in it or presses T.
     pop: Option<Instant>,
+    /// The wheel glides in both lists as in the book (html: one scroller, `glideBy`).
+    glide: Glide,
 }
 
 impl Sidebar {
@@ -233,11 +236,11 @@ impl Sidebar {
             let mut body = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
             body.spacing_mut().item_spacing = egui::Vec2::ZERO;
             self.head(&mut body, book, marks.len(), colors);
-            let Sidebar { tab, filter, center, confirm, .. } = &mut *self;
+            let Sidebar { tab, filter, center, confirm, glide, .. } = &mut *self;
             if *tab == Tab::Contents {
-                contents(&mut body, book, top, filter, center, colors, &mut act);
+                contents(&mut body, book, top, filter, center, glide, colors, &mut act);
             } else {
-                bookmarks(&mut body, book.is_some(), marks, confirm, icons, colors, &mut act);
+                bookmarks(&mut body, book.is_some(), marks, confirm, glide, icons, colors, &mut act);
             }
             // The grip, drawn last so that it lies over the rows.
             let strip = egui::Rect::from_min_max(egui::pos2(rect.right() - GRIP, rect.top()), rect.right_bottom());
@@ -322,7 +325,21 @@ fn separator(ui: &egui::Ui, rect: egui::Rect, colors: &Colors) {
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, colors.sep));
 }
 
-fn contents(ui: &mut egui::Ui, book: Option<&Book>, top: usize, filter: &str, center: &mut bool, colors: &Colors, act: &mut Option<Action>) {
+/// A vertical list whose wheel glides like the book's (`scroll::Glide`). The wheel counts only while the pointer is over the panel.
+fn scroller(ui: &mut egui::Ui, id: &str, glide: &mut Glide, add: impl FnOnce(&mut egui::Ui)) {
+    let held = !ui.rect_contains_pointer(ui.max_rect());
+    // The wheel is left to `Glide`.
+    let source = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
+    let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).scroll_source(source);
+    if let Some(offset) = glide.step(ui.ctx(), held) {
+        area = area.vertical_scroll_offset(offset);
+    }
+    let out = area.show(ui, add);
+    glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contents(ui: &mut egui::Ui, book: Option<&Book>, top: usize, filter: &str, center: &mut bool, glide: &mut Glide, colors: &Colors, act: &mut Option<Action>) {
     let Some(book) = book else { return };
     if book.toc.is_empty() {
         note(ui, "This book has no contents list.", colors);
@@ -331,7 +348,7 @@ fn contents(ui: &mut egui::Ui, book: Option<&Book>, top: usize, filter: &str, ce
     let current = Sidebar::current(book, top);
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
     let mut shown = 0;
-    egui::ScrollArea::vertical().id_salt("contents list").auto_shrink([false, false]).show(ui, |ui| {
+    scroller(ui, "contents list", glide, |ui| {
         ui.add_space(6.0 * theme::ZOOM);
         for (i, entry) in book.toc.iter().enumerate() {
             let lower = entry.title.to_lowercase();
@@ -375,7 +392,8 @@ fn contents(ui: &mut egui::Ui, book: Option<&Book>, top: usize, filter: &str, ce
     *center = false;
 }
 
-fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mut bool, icons: &Icons, colors: &Colors, act: &mut Option<Action>) {
+#[allow(clippy::too_many_arguments)]
+fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mut bool, glide: &mut Glide, icons: &Icons, colors: &Colors, act: &mut Option<Action>) {
     if !has_book {
         note(ui, "Open a book to add bookmarks.", colors);
         return;
@@ -385,7 +403,7 @@ fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mu
         return;
     }
     let close_size = 28.0 * theme::ZOOM;
-    egui::ScrollArea::vertical().id_salt("bookmark list").auto_shrink([false, false]).show(ui, |ui| {
+    scroller(ui, "bookmark list", glide, |ui| {
         ui.add_space(6.0 * theme::ZOOM);
         for (i, mark) in marks.iter().enumerate() {
             let width = ui.available_width();

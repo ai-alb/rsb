@@ -3,6 +3,7 @@
 mod epub;
 mod fonts;
 mod pictures;
+mod scroll;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
@@ -14,10 +15,9 @@ use eframe::egui;
 /// Defaults of the old html (`DEF`): size 28, width 960, text 80 %, background 60 % (Bright), line 1.6, paragraph 0.8 em, justified.
 const BODY_SIZE: f32 = 28.0;
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=40.0;
-/// Points per wheel notch (egui default 40 felt slow).
-const WHEEL_STEP: f32 = 120.0;
-/// Extra space before a chapter, in text sizes.
-const CHAPTER_GAP: f32 = 8.0;
+/// Space above and below the line between chapters (html `.ch` padding).
+const CHAPTER_END: f32 = 240.0;
+const CHAPTER_HEAD: f32 = 260.0;
 const WIDTH: f32 = 960.0;
 const LINE: f32 = 1.6;
 const PARAGRAPH: f32 = 0.8;
@@ -41,6 +41,8 @@ struct App {
     top: usize,
     /// Block to bring back to the top after a re-layout.
     restore: Option<usize>,
+    /// Smooth wheel scrolling.
+    glide: scroll::Glide,
     /// Decoded pictures; None = could not be decoded.
     textures: Textures,
 }
@@ -67,6 +69,7 @@ impl App {
                 self.top = 0;
                 self.restore = None;
                 self.textures.clear();
+                self.glide = Default::default();
                 self.book = Some(book);
             }
             Err(e) => self.message = Some((e, Instant::now())),
@@ -79,6 +82,7 @@ impl App {
 fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
     let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
+    let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
     let width = ui.available_width();
     let clip = ui.clip_rect();
     let zoom = body / BODY_SIZE;
@@ -101,7 +105,10 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
             (block.text.len() as f32 / per_line).ceil().max(1.0) * size * LINE
         };
         if block.chapter_start && i > 0 {
-            ui.add_space(body * CHAPTER_GAP);
+            ui.add_space(CHAPTER_END);
+            let left = ui.cursor().left();
+            ui.painter().hline(egui::Rangef::new(left, left + width), ui.cursor().top() + 0.5, egui::Stroke::new(1.0, line_color));
+            ui.add_space(1.0 + CHAPTER_HEAD);
         }
         let top = ui.cursor().top();
         let near = top < clip.bottom() + 200.0 && top + guess > clip.top() - 200.0;
@@ -160,6 +167,7 @@ impl eframe::App for App {
             if self.size.round() != before {
                 self.heights.fill(0.0);
                 self.restore = Some(self.top);
+                self.glide.stop();
             }
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -176,7 +184,13 @@ impl eframe::App for App {
                 ui.centered_and_justified(|ui| ui.label("Drop an EPUB file here."));
                 return;
             };
-            egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).show(ui, |ui| {
+            // The wheel is left to `scroll::Glide`.
+            let source = egui::scroll_area::ScrollSource { mouse_wheel: false, ..Default::default() };
+            let mut area = egui::ScrollArea::vertical().id_salt(self.opened).auto_shrink([false, false]).scroll_source(source);
+            if let Some(offset) = self.glide.step(ui.ctx()) {
+                area = area.vertical_scroll_offset(offset);
+            }
+            let out = area.show(ui, |ui| {
                 // Fixed column width as in the html; Ctrl + wheel changes the text size only.
                 let width = WIDTH.min(ui.available_width());
                 if (width - self.width).abs() > 0.5 {
@@ -200,6 +214,7 @@ impl eframe::App for App {
                     });
                 });
             });
+            self.glide.follow(out.state.clamped_offset().y, out.content_size.y, out.inner_rect);
         });
     }
 }
@@ -221,10 +236,11 @@ fn main() -> eframe::Result {
         opts,
         Box::new(|cc| {
             cc.egui_ctx.options_mut(|o| {
-                o.input_options.line_scroll_speed = WHEEL_STEP;
+                o.input_options.line_scroll_speed = scroll::WHEEL_STEP;
                 // Ctrl + wheel: about 1.2x per notch at the step above.
                 o.input_options.scroll_zoom_speed = 1.0 / 600.0;
             });
+            cc.egui_ctx.all_styles_mut(|s| s.spacing.scroll.bar_width = scroll::BAR_WIDTH);
             fonts::load(&cc.egui_ctx, false);
             let c = theme::colors(TEXT_PCT, BACK_PCT);
             let mut v = egui::Visuals::dark();

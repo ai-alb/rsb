@@ -447,7 +447,7 @@ fn bookmarks(ui: &mut egui::Ui, has_book: bool, marks: &[Bookmark], confirm: &mu
             let label = if *confirm { "Press again to remove all" } else { "Remove all bookmarks of this book" };
             let edge = if *confirm { theme::RED } else { colors.border };
             let pad = egui::vec2(8.0 * theme::ZOOM, 6.0 * theme::ZOOM);
-            let response = widgets::button(ui, label, widgets::font(12.0 * theme::ZOOM), pad, 8.0 * theme::ZOOM, None, Color32::TRANSPARENT, edge, colors.fg);
+            let response = widgets::danger(ui, label, widgets::font(12.0 * theme::ZOOM), pad, 8.0 * theme::ZOOM, None, Color32::TRANSPARENT, edge, colors.fg);
             if response.clicked() {
                 if *confirm {
                     *act = Some(Action::ClearBookmarks);

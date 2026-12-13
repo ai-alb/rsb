@@ -66,8 +66,13 @@ fn now() -> i64 {
 }
 
 impl Db {
+    /// The folder of the database file.
+    pub fn folder() -> PathBuf {
+        std::env::var_os("APPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from).join("rsbk")
+    }
+
     pub fn open() -> Result<Db, String> {
-        let dir = std::env::var_os("APPDATA").map_or_else(|| PathBuf::from("."), PathBuf::from).join("rsbk");
+        let dir = Db::folder();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let c = Connection::open(dir.join("rsbk.db")).map_err(|e| e.to_string())?;
         c.execute_batch(
@@ -116,6 +121,12 @@ impl Db {
         let mut q = self.0.prepare(concat!("SELECT path, title, percent, thumb, ", day!("opened"), " FROM books ORDER BY opened DESC LIMIT ?1"))?;
         let rows = q.query_map([LISTED], |r| Ok(Recent { path: r.get(0)?, title: r.get(1)?, percent: r.get(2)?, thumb: r.get(3)?, opened: short_day(r.get(4)?, r.get(5)?) }))?;
         rows.collect()
+    }
+
+    /// Drops every stored cover; each book makes its cover again when it is opened.
+    pub fn clear_thumbs(&self) -> rusqlite::Result<()> {
+        self.0.execute("UPDATE books SET thumb = NULL", [])?;
+        Ok(())
     }
 
     pub fn forget(&self, path: &str) -> rusqlite::Result<()> {

@@ -252,6 +252,31 @@ impl App {
             }
             recents::Action::Forget(path) => self.db.as_ref().map(|db| db.forget(&path)),
             recents::Action::Clear => self.db.as_ref().map(|db| db.clear()),
+            recents::Action::ClearCovers => self.db.as_ref().map(|db| db.clear_thumbs()),
+            recents::Action::OpenFolder => {
+                if let Err(e) = std::process::Command::new("explorer").arg(db::Db::folder()).spawn() {
+                    self.message = Some((format!("Cannot open the data folder: {e}"), Instant::now()));
+                }
+                return;
+            }
+            recents::Action::ResetSettings => {
+                // Every setting back to its default; `keep_settings` writes them to the database.
+                look::reset();
+                self.size = START_SIZE;
+                self.sidebar.width = None;
+                self.recents.grid = true;
+                self.recents.scale = 1.0;
+                self.cjk_loaded = fonts::load(ctx, self.cjk_loaded, look::font());
+                theme::apply(ctx);
+                if self.book.is_some() {
+                    self.fonts_new = true;
+                    self.heights.fill(0.0);
+                    self.restore = Some(self.top);
+                    self.glide.stop();
+                }
+                ctx.request_repaint();
+                return;
+            }
         };
         if let Some(Err(e)) = done {
             self.message = Some((format!("Cannot change the recent books: {e}"), Instant::now()));
@@ -411,6 +436,8 @@ impl App {
         self.display.open = false;
         self.sidebar.open = false;
         self.show_recents = false;
+        self.recents.settings_open = false;
+        self.recents.armed = 0;
         // The bar is in view again on return.
         self.bar_hidden = false;
         self.bar_gone = 0.0;
@@ -562,6 +589,10 @@ impl eframe::App for App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
         let shelf = self.on_shelf();
+        if !shelf {
+            // The library's big covers are not needed while a book is read.
+            self.recents.drop_large();
+        }
         let mark = self.search.mark();
         let mut hits = Hits::default();
         let mut picked = None;

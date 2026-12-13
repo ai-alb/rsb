@@ -24,12 +24,15 @@ pub enum Action {
     Open(String),
     Forget(String),
     Clear,
+    /// Library settings: show the data folder, drop the stored covers, set every setting back to its default.
+    OpenFolder,
+    ClearCovers,
+    ResetSettings,
 }
 
 /// By (path, large).
 pub type Covers = HashMap<(String, bool), Option<egui::TextureHandle>>;
 
-#[derive(Default)]
 pub struct Panel {
     pub list: Vec<Recent>,
     /// Covers as textures.
@@ -38,6 +41,18 @@ pub struct Panel {
     pub confirm: bool,
     /// Where the popup was last drawn.
     pub popup_rect: Option<egui::Rect>,
+    /// Library view: covers in a grid (else a list) and their size, 1.0 = `library::COVER`. Kept in the database.
+    pub grid: bool,
+    pub scale: f32,
+    /// The library settings popup is open; which button waits for a second press (0 none, 1 covers, 2 reset).
+    pub settings_open: bool,
+    pub armed: u8,
+}
+
+impl Default for Panel {
+    fn default() -> Panel {
+        Panel { list: Vec::new(), covers: HashMap::new(), confirm: false, popup_rect: None, grid: true, scale: 1.0, settings_open: false, armed: 0 }
+    }
 }
 
 impl Panel {
@@ -45,6 +60,13 @@ impl Panel {
         self.list = list;
         self.covers.clear();
         self.confirm = false;
+    }
+
+    /// The big covers of the library are not needed while a book is read: free them.
+    pub fn drop_large(&mut self) {
+        if self.covers.keys().any(|k| k.1) {
+            self.covers.retain(|k, _| !k.1);
+        }
     }
 
     /// The pointer is over the popup: the wheel belongs to it, not to the book.
@@ -153,11 +175,11 @@ pub fn clear_all(ui: &mut egui::Ui, confirm: &mut bool, colors: &Colors, zoom: f
     let font = widgets::font(12.0 * zoom);
     let small = egui::vec2(8.0 * zoom, 4.0 * zoom);
     if !*confirm {
-        if widgets::button(ui, "Clear all", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
+        if widgets::danger(ui, "Clear all", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {
             *confirm = true;
         }
     } else {
-        if widgets::button(ui, "Yes, clear all (positions too)", font.clone(), small, 6.0 * zoom, None, Color32::TRANSPARENT, theme::RED, colors.fg).clicked() {
+        if widgets::danger(ui, "Yes, clear all (positions too)", font.clone(), small, 6.0 * zoom, None, Color32::TRANSPARENT, theme::RED, colors.fg).clicked() {
             action = Some(Action::Clear);
         }
         if widgets::button(ui, "Cancel", font, small, 6.0 * zoom, None, Color32::TRANSPARENT, edge, colors.fg).clicked() {

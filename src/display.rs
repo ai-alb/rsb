@@ -145,7 +145,7 @@ impl Display {
                     // html `#set>*` gives the reset button `padding: 10px 0` and no gap above it: the button sits on the line.
                     split(ui, colors, false);
                     let full = ui.available_width();
-                    if widgets::button(ui, "Reset display settings to defaults", widgets::font(TEXT), egui::vec2(0.0, ROW), RADIUS, Some(full), colors.bg, colors.border, colors.fg).clicked() {
+                    if widgets::danger(ui, "Reset display settings to defaults", widgets::font(TEXT), egui::vec2(0.0, ROW), RADIUS, Some(full), colors.bg, colors.border, colors.fg).clicked() {
                         reset = true;
                     }
                 });
@@ -293,7 +293,7 @@ fn shown(value: f32, step: f64) -> String {
 }
 
 /// A range slider drawn like the html one: grey rail, accent fill up to the thumb, accent round thumb.
-fn slider(ui: &mut egui::Ui, width: f32, value: &mut f32, range: &RangeInclusive<f32>, step: f64) {
+pub fn slider(ui: &mut egui::Ui, width: f32, value: &mut f32, range: &RangeInclusive<f32>, step: f64) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, THUMB), egui::Sense::click_and_drag());
     let (low, high) = (*range.start(), *range.end());
     let half = THUMB / 2.0;

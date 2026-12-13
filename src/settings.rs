@@ -2,15 +2,20 @@
 
 use std::time::Instant;
 
-use crate::{look, App, SAVE_EVERY, SIZE_RANGE};
+use crate::{library, look, App, SAVE_EVERY, SIZE_RANGE};
 
 const SIZE: &str = "size";
 const PANEL_WIDTH: &str = "panel_width";
+const SHELF_GRID: &str = "shelf_grid";
+const SHELF_SCALE: &str = "shelf_scale";
+
+/// Text size, contents width, display settings, library view (grid, cover size).
+type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32));
 
 /// The settings as last written, and when.
 #[derive(Default)]
 pub struct Stored {
-    values: (f32, Option<f32>, [f32; look::COUNT]),
+    values: Values,
     at: Option<Instant>,
 }
 
@@ -35,18 +40,32 @@ impl App {
                 Err(e) => self.message = Some((format!("Cannot read the settings: {e}"), Instant::now())),
             }
         }
-        self.stored.values = (self.size, self.sidebar.width, look::snapshot());
+        if let Ok(Some(v)) = db.setting(SHELF_GRID) {
+            self.recents.grid = v == "1";
+        }
+        if let Ok(Some(v)) = db.setting(SHELF_SCALE) {
+            if let Some(v) = v.parse::<f32>().ok().filter(|v| v.is_finite()) {
+                self.recents.scale = v.clamp(*library::SCALE.start(), *library::SCALE.end());
+            }
+        }
+        self.stored.values = self.snapshot();
+    }
+
+    fn snapshot(&self) -> Values {
+        (self.size, self.sidebar.width, look::snapshot(), (self.recents.grid, self.recents.scale))
     }
 
     /// Writes the settings if one changed.
     pub fn save_settings(&mut self) {
-        let now = (self.size, self.sidebar.width, look::snapshot());
+        let now = self.snapshot();
         if now == self.stored.values {
             return;
         }
         let Some(db) = &self.db else { return };
         let mut done = db.set_setting(SIZE, &now.0.to_string());
         done = done.and_then(|()| db.set_setting(PANEL_WIDTH, &now.1.unwrap_or(0.0).to_string()));
+        done = done.and_then(|()| db.set_setting(SHELF_GRID, if (now.3).0 { "1" } else { "0" }));
+        done = done.and_then(|()| db.set_setting(SHELF_SCALE, &(now.3).1.to_string()));
         for (key, v) in look::KEYS.iter().zip(now.2) {
             done = done.and_then(|()| db.set_setting(key, &v.to_string()));
         }
@@ -58,7 +77,7 @@ impl App {
 
     /// Once per frame: a change is written at most every `SAVE_EVERY` (zooming and dragging change it often).
     pub fn keep_settings(&mut self, ctx: &eframe::egui::Context) {
-        if (self.size, self.sidebar.width, look::snapshot()) == self.stored.values {
+        if self.snapshot() == self.stored.values {
             return;
         }
         let wait = self.stored.at.map_or(std::time::Duration::ZERO, |t| SAVE_EVERY.saturating_sub(t.elapsed()));

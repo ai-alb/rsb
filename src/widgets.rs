@@ -33,11 +33,23 @@ pub fn text(ui: &egui::Ui, text: &str, font: egui::FontId, width: f32, rows: usi
 /// `width`: None fits the text.
 #[allow(clippy::too_many_arguments)]
 pub fn button(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec2, radius: f32, width: Option<f32>, fill: Color32, edge: Color32, ink: Color32) -> egui::Response {
+    button_hot(ui, label, font, pad, radius, width, fill, edge, ink, theme::ACCENT)
+}
+
+/// A button that deletes or resets something: red under the pointer (user 2026-12-13).
+#[allow(clippy::too_many_arguments)]
+pub fn danger(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec2, radius: f32, width: Option<f32>, fill: Color32, edge: Color32, ink: Color32) -> egui::Response {
+    button_hot(ui, label, font, pad, radius, width, fill, edge, ink, theme::RED)
+}
+
+/// The outlined button; border and text turn to `hot` under the pointer.
+#[allow(clippy::too_many_arguments)]
+fn button_hot(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec2, radius: f32, width: Option<f32>, fill: Color32, edge: Color32, ink: Color32, hot: Color32) -> egui::Response {
     let room = width.unwrap_or_else(|| ui.available_width()) - 2.0 * pad.x;
     let galley = text(ui, label, font, room, 1);
     let size = egui::vec2(width.unwrap_or(galley.size().x + 2.0 * pad.x), galley.size().y + 2.0 * pad.y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let (edge, ink) = if response.hovered() { (theme::ACCENT, theme::ACCENT) } else { (edge, ink) };
+    let (edge, ink) = if response.hovered() { (hot, hot) } else { (edge, ink) };
     ui.painter().rect(rect, radius, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
     let at = rect.center() - galley.size() / 2.0;
     ui.painter().galley(at, galley, ink);

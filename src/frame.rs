@@ -261,8 +261,9 @@ impl eframe::App for App {
             }
             // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.
             let read = self.reading.as_ref().map(|f| (f.block, f.from..f.to)).or_else(|| self.read_at.clone());
-            // The word being said, or its sentence when the model gave no word times; none when the highlight is off.
-            let lit = if voice::highlight() == 3 { None } else { self.voice.word().or_else(|| self.read_at.clone()) };
+            // The word being said, or its sentence when the model gave no word times; none when the highlight is off or while
+            // the sound is being made.
+            let lit = if voice::highlight() == 3 { None } else { self.voice.word().or_else(|| self.read_at.clone().filter(|_| self.voice.wordless())) };
             let (mut spot, mut restoring) = (None, false);
             let out = area.show(ui, |ui| {
                 // Page zoom: the column grows and shrinks with the text, never wider than the window.

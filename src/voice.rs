@@ -95,6 +95,8 @@ struct Control {
     word_block: AtomicUsize,
     word_from: AtomicUsize,
     word_to: AtomicUsize,
+    /// The sound being played has no word times: its sentence is marked instead.
+    wordless: AtomicBool,
 }
 
 /// A sentence the voice has begun. The view follows it (html `ttsScrollTo`). `far` and `jumped` are the view's own notes.
@@ -214,6 +216,11 @@ impl Voice {
     pub fn word(&self) -> Option<(usize, Range<usize>)> {
         let c = &self.control;
         (self.busy() && c.word_on.load(Ordering::Relaxed)).then(|| (c.word_block.load(Ordering::Relaxed), c.word_from.load(Ordering::Relaxed)..c.word_to.load(Ordering::Relaxed)))
+    }
+
+    /// The voice reads and the model gave no word times for what is heard.
+    pub fn wordless(&self) -> bool {
+        self.busy() && self.control.wordless.load(Ordering::Relaxed)
     }
 
     /// The error of a finished reading, once.
@@ -359,12 +366,14 @@ fn perform(
             control.word_from.store(w.from, Ordering::Relaxed);
             control.word_to.store(w.to, Ordering::Relaxed);
             control.word_on.store(true, Ordering::Relaxed);
+            control.wordless.store(false, Ordering::Relaxed);
             if !same {
                 ctx.request_repaint();
             }
         }
         None => {
-            if control.word_on.swap(false, Ordering::Relaxed) {
+            let had = control.word_on.swap(false, Ordering::Relaxed);
+            if !control.wordless.swap(true, Ordering::Relaxed) || had {
                 ctx.request_repaint();
             }
         }
@@ -373,7 +382,10 @@ fn perform(
         let clicked = control.seek.lock().ok().and_then(|mut s| s.take());
         if let Some((block, byte)) = clicked {
             silence();
-            light(None);
+            // Nothing is marked until the sound from the clicked word starts (html `ttsClick`).
+            control.word_on.store(false, Ordering::Relaxed);
+            control.wordless.store(false, Ordering::Relaxed);
+            ctx.request_repaint();
             // The sentence of the byte, or the first one after it.
             at = list.partition_point(|s| (s.block, s.to) <= (block, byte)).min(list.len().saturating_sub(1));
             now = at;

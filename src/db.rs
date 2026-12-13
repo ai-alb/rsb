@@ -111,11 +111,6 @@ impl Db {
         Ok(())
     }
 
-    /// The book read last.
-    pub fn last(&self) -> rusqlite::Result<Option<String>> {
-        self.0.query_row("SELECT path FROM books ORDER BY opened DESC LIMIT 1", [], |r| r.get(0)).optional()
-    }
-
     /// Newest first.
     pub fn list(&self) -> rusqlite::Result<Vec<Recent>> {
         let mut q = self.0.prepare(concat!("SELECT path, title, percent, thumb, ", day!("opened"), " FROM books ORDER BY opened DESC LIMIT ?1"))?;
@@ -142,11 +137,15 @@ impl Db {
         rows.collect()
     }
 
-    /// Adds a bookmark. False when the spot is already bookmarked or the book is at the limit.
-    pub fn add_bookmark(&self, path: &str, chapter: i64, block: i64, title: &str, snippet: &str, percent: i64) -> rusqlite::Result<bool> {
+    /// Adds a bookmark; when the spot is already bookmarked, removes it instead. False when the book is at the limit.
+    pub fn toggle_bookmark(&self, path: &str, chapter: i64, block: i64, title: &str, snippet: &str, percent: i64) -> rusqlite::Result<bool> {
         let held: i64 = self.0.query_row("SELECT COUNT(*) FROM bookmarks WHERE path = ?1", [path], |r| r.get(0))?;
         let same: i64 = self.0.query_row("SELECT COUNT(*) FROM bookmarks WHERE path = ?1 AND chapter = ?2 AND block = ?3", params![path, chapter, block], |r| r.get(0))?;
-        if same > 0 || held >= BOOKMARKS_MAX {
+        if same > 0 {
+            self.0.execute("DELETE FROM bookmarks WHERE path = ?1 AND chapter = ?2 AND block = ?3", params![path, chapter, block])?;
+            return Ok(true);
+        }
+        if held >= BOOKMARKS_MAX {
             return Ok(false);
         }
         self.0.execute(

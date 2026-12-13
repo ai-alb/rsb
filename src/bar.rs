@@ -39,6 +39,8 @@ pub struct Out {
     pub bottom: f32,
     /// Where the recent books button is.
     pub recents: Option<egui::Rect>,
+    /// Where the contents button is.
+    pub contents: Option<egui::Rect>,
 }
 
 pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) -> Out {
@@ -47,7 +49,9 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
     let panel = egui::Panel::top("bar").exact_size(HEIGHT).frame(frame).show(ui, |ui| {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            if icons::button(ui, &icons.toc, "Contents (T)", state.contents_open, None, colors).clicked() {
+            let response = icons::button(ui, &icons.toc, "Contents (T)", state.contents_open, None, colors);
+            out.contents = Some(response.rect);
+            if response.clicked() {
                 out.press = Some(Press::Contents);
             }
             let (icon, ink) = match state.flash {
@@ -55,7 +59,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State) ->
                 Some(false) => (&icons.err, Some(theme::RED)),
                 None => (&icons.bookmark, None),
             };
-            if icons::button(ui, icon, "Add bookmark (M)", false, ink, colors).clicked() {
+            if icons::button(ui, icon, "Bookmark here, press again to remove (M)", false, ink, colors).clicked() {
                 out.press = Some(Press::Bookmark);
             }
             if icons::button(ui, &icons.open, "Open a book", false, None, colors).clicked() {

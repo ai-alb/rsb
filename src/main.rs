@@ -266,13 +266,13 @@ impl App {
         }
     }
 
-    /// Bookmarks the first block on screen.
-    fn add_bookmark(&mut self) {
+    /// Bookmarks the first block on screen, or removes the bookmark there.
+    fn toggle_bookmark(&mut self) {
         let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
         let (chapter, block) = position(book, self.top);
         let title = sidebar::Sidebar::current(book, self.top).map_or_else(|| format!("Chapter {}", chapter + 1), |i| book.toc[i].title.clone());
         let percent = self.top * 100 / book.blocks.len().saturating_sub(1).max(1);
-        let added = db.add_bookmark(path, chapter, block, &title, &marks::snippet(book, self.top), percent as i64);
+        let added = db.toggle_bookmark(path, chapter, block, &title, &marks::snippet(book, self.top), percent as i64);
         match added {
             Ok(done) => self.flash = Some((Instant::now(), done)),
             Err(e) => {
@@ -394,7 +394,7 @@ impl eframe::App for App {
             self.sidebar.toggle();
         }
         if self.book.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.is_none()) {
-            self.add_bookmark();
+            self.toggle_bookmark();
         }
         // The bookmark button shows its result for a moment.
         let flash = self.flash.and_then(|(at, ok)| (at.elapsed() < FLASH).then_some(ok));
@@ -427,9 +427,10 @@ impl eframe::App for App {
         let colors = theme::colors(TEXT_PCT, BACK_PCT);
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         let percent = self.book.as_ref().map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
-        let state = bar::State { title, percent, contents_open: self.sidebar.open, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, contents_open: self.sidebar.open && !self.sidebar.peek, recents_open: self.show_recents, has_recents: !self.recents.list.is_empty(), flash };
         let top_bar = self.icons.as_ref().map(|icons| bar::show(ui, icons, &colors, &state)).unwrap_or_default();
         let pressed = top_bar.press;
+        self.sidebar.hover(ui.ctx(), top_bar.contents);
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
@@ -535,8 +536,15 @@ impl eframe::App for App {
             self.recents_action(&ctx, action);
         }
         match pressed {
-            Some(bar::Press::Contents) => self.sidebar.toggle(),
-            Some(bar::Press::Bookmark) => self.add_bookmark(),
+            // A click on the button while the panel is only peeking keeps it open.
+            Some(bar::Press::Contents) => {
+                if self.sidebar.peek {
+                    self.sidebar.peek = false;
+                } else {
+                    self.sidebar.toggle();
+                }
+            }
+            Some(bar::Press::Bookmark) => self.toggle_bookmark(),
             Some(bar::Press::Open) => {
                 let ctx = ui.ctx().clone();
                 self.pick(&ctx);
@@ -598,9 +606,8 @@ fn main() -> eframe::Result {
             }
             app.load_settings();
             app.refresh_recents();
-            // "Open with" / file dragged onto the exe, else the book read last.
-            let last = || app.db.as_ref().and_then(|db| db.last().ok().flatten()).filter(|p| Path::new(p).is_file()).map(std::ffi::OsString::from);
-            if let Some(path) = std::env::args_os().nth(1).or_else(last) {
+            // "Open with" / file dragged onto the exe; else the start page.
+            if let Some(path) = std::env::args_os().nth(1) {
                 app.open(&cc.egui_ctx, Path::new(&path));
             }
             Ok(Box::new(app))

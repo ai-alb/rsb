@@ -1,5 +1,7 @@
 //! The left panel over the book (html `#toc`): tabs Contents (with a filter) and Bookmarks.
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, Color32, Stroke};
 
 use crate::db::Bookmark;
@@ -17,6 +19,13 @@ const INDENT: f32 = 14.0 * theme::ZOOM;
 const PAD: egui::Vec2 = egui::vec2(14.0 * theme::ZOOM, 7.0 * theme::ZOOM);
 /// Width of the drag strip at the right edge.
 const GRIP: f32 = 10.0;
+/// Hover peek (html): the pointer at the left window edge for 60 ms, or on the contents button for 120 ms, opens the
+/// panel; leaving it (plus 14 px of slack) closes it after 250 ms; a click in it or on the button keeps it open.
+const EDGE: f32 = 2.0;
+const EDGE_AFTER: Duration = Duration::from_millis(60);
+const BUTTON_AFTER: Duration = Duration::from_millis(120);
+const LEAVE_AFTER: Duration = Duration::from_millis(250);
+const SLACK: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Tab {
@@ -48,12 +57,90 @@ pub struct Sidebar {
     pub width: Option<f32>,
     /// Where the panel was last drawn.
     rect: Option<egui::Rect>,
+    /// Open by hover only: closes when the pointer leaves, until a click keeps it open.
+    pub peek: bool,
+    /// The pointer rests at the window edge or on the button: when it started, and how long it must last.
+    wait: Option<(Instant, Duration)>,
+    /// The pointer was on the contents button last frame.
+    on_button: bool,
+    /// When the pointer left the peeking panel.
+    leave: Option<Instant>,
 }
 
 impl Sidebar {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.center = self.open;
+        self.peek = false;
+    }
+
+    /// Once per frame, before the panel is drawn (html hover peek). `button`: where the contents button is.
+    pub fn hover(&mut self, ctx: &egui::Context, button: Option<egui::Rect>) {
+        let (pointer, down, pressed, moved) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down(), i.pointer.any_pressed(), i.pointer.delta() != egui::Vec2::ZERO));
+        let on_button = matches!((pointer, button), (Some(p), Some(r)) if r.contains(p));
+        let entered = on_button && !self.on_button;
+        self.on_button = on_button;
+        if !self.open {
+            self.peek = false;
+            self.leave = None;
+            let edge = pointer.is_some_and(|p| p.x <= ctx.content_rect().left() + EDGE);
+            let after = if on_button {
+                Some(BUTTON_AFTER)
+            } else if edge {
+                Some(EDGE_AFTER)
+            } else {
+                None
+            };
+            match after {
+                Some(after) if !down => {
+                    // The button: on arrival only (html pointerenter). The edge: on movement (html pointermove).
+                    if self.wait.is_none() && (if on_button { entered } else { moved }) {
+                        self.wait = Some((Instant::now(), after));
+                    }
+                }
+                _ => self.wait = None,
+            }
+            if let Some((since, after)) = self.wait {
+                let rest = after.saturating_sub(since.elapsed());
+                if rest.is_zero() {
+                    self.wait = None;
+                    self.open = true;
+                    self.center = true;
+                    self.peek = true;
+                } else {
+                    ctx.request_repaint_after(rest);
+                }
+            }
+            return;
+        }
+        self.wait = None;
+        if !self.peek {
+            self.leave = None;
+            return;
+        }
+        let Some(rect) = self.rect else { return };
+        // A press in the panel keeps it open.
+        if pressed && pointer.is_some_and(|p| rect.contains(p)) {
+            self.peek = false;
+            self.leave = None;
+            return;
+        }
+        if down {
+            return;
+        }
+        if pointer.is_some_and(|p| p.x <= rect.right() + SLACK) {
+            self.leave = None;
+        } else {
+            let since = *self.leave.get_or_insert_with(Instant::now);
+            let rest = LEAVE_AFTER.saturating_sub(since.elapsed());
+            if rest.is_zero() {
+                self.open = false;
+                self.peek = false;
+                self.leave = None;
+            } else {
+                ctx.request_repaint_after(rest);
+            }
+        }
     }
 
     /// Esc: clears the filter first, then closes the panel. False when the panel was not open.

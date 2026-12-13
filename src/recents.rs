@@ -199,7 +199,7 @@ fn hint(ui: &mut egui::Ui, width: f32, colors: &Colors) {
         ("T", true),
         (" contents, ", false),
         ("M", true),
-        (" add a bookmark, ", false),
+        (" bookmark here (again removes), ", false),
         ("B", true),
         (" back, ", false),
         ("O", true),

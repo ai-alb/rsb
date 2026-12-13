@@ -366,6 +366,15 @@ impl eframe::App for App {
             look::set_theme((look::theme() as i32 + top_bar.theme_wheel).rem_euclid(n) as usize);
             theme::apply(ui.ctx());
         }
+        // Another book: the reading ends.
+        if self.voice.busy() && self.voice.book != self.path {
+            self.voice.stop();
+        }
+        if let Some(block) = self.voice.controls(ui.ctx()) {
+            if !self.on_shelf() {
+                self.jump(ui.ctx(), block);
+            }
+        }
         if let Some(e) = self.voice.poll() {
             self.message = Some((e, Instant::now()));
         }
@@ -403,8 +412,17 @@ impl eframe::App for App {
                 self.display.open = !self.display.open;
             }
             Some(bar::Press::Voice) => {
-                let text = self.book.as_ref().map_or_else(String::new, |b| b.blocks.iter().skip(self.top).take(20).map(|b| b.text.as_str()).collect::<Vec<_>>().join(" "));
-                self.voice.test(ui.ctx(), text);
+                if self.voice.busy() {
+                    self.voice.toggle_pause();
+                } else if let Some(book) = &self.book {
+                    if book.partial {
+                        self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+                    } else {
+                        let blocks = book.blocks.iter().enumerate().skip(self.top).map(|(i, b)| (i, b.text.clone())).collect();
+                        self.voice.book = self.path.clone();
+                        self.voice.start(ui.ctx(), blocks);
+                    }
+                }
             }
             Some(bar::Press::Settings) => self.prefs.toggle(),
             None => {}

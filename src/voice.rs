@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use ort::environment::Environment;
@@ -22,11 +24,25 @@ pub const FILES: [&str; 5] = ["onnxruntime.dll", "paradee.onnx", "config.json", 
 /// ONNX Runtime allows one environment per process: it is made once and kept.
 static ENV: OnceLock<Environment> = OnceLock::new();
 
+/// What the controls tell the reading thread, and the block it is reading.
+#[derive(Default)]
+struct Control {
+    stop: AtomicBool,
+    paused: AtomicBool,
+    /// Sentences to move by; 0: none.
+    skip: AtomicIsize,
+    block: AtomicUsize,
+}
+
 #[derive(Default)]
 pub struct Voice {
     /// The folder the user chose; None: `tts` in the data folder.
     pub chosen: Option<PathBuf>,
     job: Option<Receiver<Result<(), String>>>,
+    control: Arc<Control>,
+    /// The book being read.
+    pub book: Option<String>,
+    followed: usize,
 }
 
 impl Voice {
@@ -38,22 +54,61 @@ impl Voice {
         self.job.is_some()
     }
 
-    /// Speaks the start of `text` on its own thread. A press while it runs does nothing.
-    pub fn test(&mut self, ctx: &egui::Context, text: String) {
-        if self.busy() {
-            return;
-        }
+    pub fn toggle_pause(&self) {
+        self.control.paused.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    pub fn stop(&mut self) {
+        self.control.stop.store(true, Ordering::Relaxed);
+        self.job = None;
+    }
+
+    /// Reads `blocks` (block number, text) on its own thread, sentence after sentence.
+    pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>) {
+        self.stop();
+        self.followed = blocks.first().map_or(0, |b| b.0);
+        self.control = Arc::new(Control { block: AtomicUsize::new(self.followed), ..Control::default() });
         let (send, receive) = mpsc::channel();
-        let ctx = ctx.clone();
-        let folder = self.folder();
+        let (ctx, folder, control) = (ctx.clone(), self.folder(), self.control.clone());
         std::thread::spawn(move || {
-            let _ = send.send(speak(&folder, &text));
+            let _ = send.send(read_aloud(&folder, &blocks, &control, &ctx));
             ctx.request_repaint();
         });
         self.job = Some(receive);
     }
 
-    /// The error of a finished attempt, once.
+    /// The control strip, while reading. Returns the block to scroll to when the voice has reached a new one.
+    pub fn controls(&mut self, ctx: &egui::Context) -> Option<usize> {
+        if !self.busy() {
+            return None;
+        }
+        let paused = self.control.paused.load(Ordering::Relaxed);
+        let mut stop = false;
+        egui::Area::new(egui::Id::unique("voice controls")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0]).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Previous").clicked() {
+                        self.control.skip.store(-1, Ordering::Relaxed);
+                    }
+                    if ui.button(if paused { "Play" } else { "Pause" }).clicked() {
+                        self.toggle_pause();
+                    }
+                    if ui.button("Next").clicked() {
+                        self.control.skip.store(1, Ordering::Relaxed);
+                    }
+                    stop = ui.button("Stop").clicked();
+                });
+            });
+        });
+        if stop {
+            self.stop();
+            return None;
+        }
+        let block = self.control.block.load(Ordering::Relaxed);
+        (std::mem::replace(&mut self.followed, block) != block).then_some(block)
+    }
+
+    /// The error of a finished reading, once.
     pub fn poll(&mut self) -> Option<String> {
         let done = match self.job.as_ref()?.try_recv() {
             Ok(done) => done,
@@ -65,7 +120,25 @@ impl Voice {
     }
 }
 
-fn speak(folder: &Path, text: &str) -> Result<(), String> {
+/// Cuts a block at sentence ends; a long sentence also at a comma or a space.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut end_mark) = (0, false);
+    for (i, ch) in text.char_indices() {
+        let long = i - start;
+        if ch.is_whitespace() && (end_mark || long > 250 || (long > 150 && text[..i].ends_with(','))) {
+            out.push(&text[start..i]);
+            start = i;
+        }
+        // A closing quote or bracket keeps the sentence end before it.
+        end_mark = matches!(ch, '.' | '!' | '?' | '\u{2026}') || (end_mark && matches!(ch, '"' | '\'' | ')' | '\u{201D}' | '\u{2019}'));
+    }
+    out.push(&text[start..]);
+    out.retain(|s| s.chars().any(char::is_alphabetic));
+    out
+}
+
+fn read_aloud(folder: &Path, blocks: &[(usize, String)], control: &Control, ctx: &egui::Context) -> Result<(), String> {
     let files = FILES.map(|name| folder.join(name));
     for file in &files {
         if !file.is_file() {
@@ -79,12 +152,50 @@ fn speak(folder: &Path, text: &str) -> Result<(), String> {
     g2p::add_words(&mut words, &read(&silver)?);
     let Json::Obj(mut config) = g2p::parse(&mut read(&config)?.chars().peekable(), 0) else { return Err("config.json is not readable".to_owned()) };
     let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
-    let ids = g2p::ids(text, &words, &vocab);
-    if ids.len() < 3 {
-        return Err("no words to read here".to_owned());
+    let env = environment(&dll)?;
+    let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
+    let mut session = builder.commit_from_file(&model).map_err(|e| e.to_string())?;
+    let list: Vec<(usize, &str)> = blocks.iter().flat_map(|(n, text)| sentences(text).into_iter().map(move |s| (*n, s))).collect();
+    let stopped = || control.stop.load(Ordering::Relaxed);
+    let mut at = 0;
+    while let Some(&(block, text)) = list.get(at) {
+        if stopped() {
+            break;
+        }
+        control.block.store(block, Ordering::Relaxed);
+        ctx.request_repaint();
+        let ids = g2p::ids(text, &words, &vocab);
+        if ids.len() > 2 {
+            let wave = synthesize(&mut session, ids)?;
+            let sound = wav(trim(&wave));
+            // Two bytes per sample after the 44 byte header.
+            let length = Duration::from_millis(((sound.len() - 44) / 2 * 1000 / RATE) as u64 + 250);
+            let mut began: Option<Instant> = None;
+            while !stopped() && control.skip.load(Ordering::Relaxed) == 0 {
+                if control.paused.load(Ordering::Relaxed) {
+                    // Play again starts the sentence from its beginning.
+                    if began.take().is_some() {
+                        silence();
+                    }
+                } else if let Some(t) = began {
+                    if t.elapsed() >= length {
+                        break;
+                    }
+                } else {
+                    play(&sound)?;
+                    began = Some(Instant::now());
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // Before `sound` is dropped.
+            silence();
+        }
+        at = match control.skip.swap(0, Ordering::Relaxed) {
+            0 => at + 1,
+            by => at.saturating_add_signed(by),
+        };
     }
-    let wave = synthesize(&dll, &model, ids)?;
-    play(&wav(trim(&wave)))
+    Ok(())
 }
 
 /// The runtime of the first folder used stays loaded until the app closes.
@@ -97,10 +208,7 @@ fn environment(dll: &Path) -> Result<&'static Environment, String> {
     Ok(ENV.get_or_init(|| env))
 }
 
-fn synthesize(dll: &Path, model: &Path, input: Vec<i64>) -> Result<Vec<f32>, String> {
-    let env = environment(dll)?;
-    let mut builder = Session::builder(env).map_err(|e| e.to_string())?;
-    let mut session = builder.commit_from_file(model).map_err(|e| e.to_string())?;
+fn synthesize(session: &mut Session, input: Vec<i64>) -> Result<Vec<f32>, String> {
     let ids = Tensor::from_array(([1usize, input.len()], input)).map_err(|e| e.to_string())?;
     let speed = Tensor::from_array(([1usize], vec![1.0f32])).map_err(|e| e.to_string())?;
     let voice = Tensor::from_array(([1usize], vec![VOICE])).map_err(|e| e.to_string())?;
@@ -140,17 +248,20 @@ fn wav(wave: &[f32]) -> Vec<u8> {
     out
 }
 
-/// Plays a WAV held in memory and returns when it has ended.
+#[cfg(windows)]
+#[link(name = "winmm")]
+extern "system" {
+    fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
+}
+
+/// Starts a WAV held in memory. The caller keeps it alive until `silence`.
 #[cfg(windows)]
 fn play(wav: &[u8]) -> Result<(), String> {
-    #[link(name = "winmm")]
-    extern "system" {
-        fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
-    }
+    const SND_ASYNC: u32 = 0x0001;
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_MEMORY: u32 = 0x0004;
-    // SAFETY: with SND_MEMORY the pointer is a whole WAV image; without SND_ASYNC the call ends before `wav` is dropped.
-    let ok = unsafe { PlaySoundW(wav.as_ptr(), core::ptr::null(), SND_MEMORY | SND_NODEFAULT) };
+    // SAFETY: the pointer is a whole WAV image that lives until the sound is stopped.
+    let ok = unsafe { PlaySoundW(wav.as_ptr(), core::ptr::null(), SND_ASYNC | SND_MEMORY | SND_NODEFAULT) };
     if ok == 0 {
         Err("Windows could not play the sound".to_owned())
     } else {
@@ -158,7 +269,16 @@ fn play(wav: &[u8]) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+fn silence() {
+    // SAFETY: a null sound stops the one that plays.
+    unsafe { PlaySoundW(core::ptr::null(), core::ptr::null(), 0) };
+}
+
 #[cfg(not(windows))]
 fn play(_wav: &[u8]) -> Result<(), String> {
     Err("sound output is built for Windows only".to_owned())
 }
+
+#[cfg(not(windows))]
+fn silence() {}

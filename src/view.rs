@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::{epub, inline, note, pictures, theme, Hits, Textures};
+use crate::{epub, inline, note, pictures, theme, voice, Hits, Textures};
 use crate::{look, BODY_SIZE, CHAPTER_END, CHAPTER_HEAD, NEAR, TEXTURE_KEEP};
 
 /// What a block was laid out for: a change of any of these lays it out again.
@@ -75,7 +75,7 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 /// Returns the first block on screen, how far its top is above the window's top, and the top and bottom on screen of the
 /// sentence `read` (block, bytes of its text) when that block is laid out.
 /// `hold`: bring the `restore` block back that far above the top, not to the top.
-pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, read: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32, Option<(f32, f32)>) {
+pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, read: Option<(usize, Range<usize>)>, lit: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32, Option<(f32, f32)>) {
     let colors = theme::now();
     // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
     let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
@@ -213,6 +213,10 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
                 }
             }
             if ui.is_rect_visible(rect) {
+                // Under the text: the word being read.
+                if let Some((_, range)) = lit.as_ref().filter(|(b, _)| *b == i) {
+                    paint_lit(ui, &galley, pos, lead, &block.text, range, link_color);
+                }
                 egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
                 if block.spans.iter().any(|s| s.link.is_some()) {
                     let text_rect = galley.rect.translate(pos.to_vec2()).expand(6.0);
@@ -259,4 +263,31 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
         textures.retain(|n, _| used.contains(n));
     }
     (first.unwrap_or(lo), into, spot)
+}
+
+/// The word being read (html `::highlight(tts)`, CSS 1845): the link colour at 40 % (soft block) or 75 % (strong block), or an
+/// underline 2 px thick. A word that wraps has a piece on each row.
+fn paint_lit(ui: &egui::Ui, galley: &egui::Galley, pos: egui::Pos2, lead: usize, text: &str, range: &Range<usize>, link: egui::Color32) {
+    let (Some(a), Some(z)) = (text.get(..range.start), text.get(..range.end)) else { return };
+    let (a, z) = (lead + a.chars().count(), lead + z.chars().count());
+    let from = galley.pos_from_cursor(egui::text::CCursor::new(a));
+    let to = galley.pos_from_cursor(egui::text::CCursor::new(z));
+    let pieces = if (from.min.y - to.min.y).abs() < 1.0 {
+        vec![egui::Rect::from_min_max(from.min, egui::pos2(to.min.x, to.max.y))]
+    } else {
+        vec![
+            egui::Rect::from_min_max(from.min, egui::pos2(galley.rect.right(), from.max.y)),
+            egui::Rect::from_min_max(egui::pos2(galley.rect.left(), to.min.y), egui::pos2(to.min.x, to.max.y)),
+        ]
+    };
+    let mode = voice::highlight();
+    for piece in pieces {
+        let piece = piece.translate(pos.to_vec2());
+        if mode == 1 {
+            let y = piece.bottom() - 2.0;
+            ui.painter().line_segment([egui::pos2(piece.left(), y), egui::pos2(piece.right(), y)], egui::Stroke::new(2.0, link));
+        } else {
+            ui.painter().rect_filled(piece, 2.0, link.gamma_multiply(if mode == 2 { 0.75 } else { 0.4 }));
+        }
+    }
 }

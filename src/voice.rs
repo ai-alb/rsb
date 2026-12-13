@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,6 +52,18 @@ pub fn set_speed(value: f32) {
     SPEED_NOW.store(value.clamp(*SPEED.start(), *SPEED.end()).to_bits(), Ordering::Relaxed);
 }
 
+/// How the word being read is marked (html `#hls`, CSS 1845, JS 2494): soft block 40 %, underline, strong block 75 %, off.
+pub const HIGHLIGHTS: [&str; 4] = ["Soft block (current)", "Underline", "Strong block", "Off"];
+static HIGHLIGHT_NOW: AtomicUsize = AtomicUsize::new(0);
+
+pub fn highlight() -> usize {
+    HIGHLIGHT_NOW.load(Ordering::Relaxed)
+}
+
+pub fn set_highlight(value: usize) {
+    HIGHLIGHT_NOW.store(value.min(HIGHLIGHTS.len() - 1), Ordering::Relaxed);
+}
+
 pub fn set_volume(value: f32) {
     VOLUME_NOW.store(value.clamp(*VOLUME.start(), *VOLUME.end()).to_bits(), Ordering::Relaxed);
 }
@@ -75,6 +87,11 @@ struct Control {
     first: AtomicBool,
     /// Sentences announced so far.
     count: AtomicUsize,
+    /// The word being said (its block and bytes in the block text), when there is one.
+    word_on: AtomicBool,
+    word_block: AtomicUsize,
+    word_from: AtomicUsize,
+    word_to: AtomicUsize,
 }
 
 /// A sentence the voice has begun. The view follows it (html `ttsScrollTo`). `far` and `jumped` are the view's own notes.
@@ -165,6 +182,12 @@ impl Voice {
             far: false,
             jumped: false,
         })
+    }
+
+    /// The word being said, as (block, bytes in the block text), while the voice reads.
+    pub fn word(&self) -> Option<(usize, Range<usize>)> {
+        let c = &self.control;
+        (self.busy() && c.word_on.load(Ordering::Relaxed)).then(|| (c.word_block.load(Ordering::Relaxed), c.word_from.load(Ordering::Relaxed)..c.word_to.load(Ordering::Relaxed)))
     }
 
     /// The error of a finished reading, once.
@@ -300,6 +323,24 @@ fn perform(
         ctx.request_repaint();
         *jump = false;
     };
+    // The word to mark: told to the view when it changes.
+    let light = |word: Option<&chunks::Timed>| match word {
+        Some(w) => {
+            let same = control.word_on.load(Ordering::Relaxed) && control.word_block.load(Ordering::Relaxed) == w.block && control.word_from.load(Ordering::Relaxed) == w.from;
+            control.word_block.store(w.block, Ordering::Relaxed);
+            control.word_from.store(w.from, Ordering::Relaxed);
+            control.word_to.store(w.to, Ordering::Relaxed);
+            control.word_on.store(true, Ordering::Relaxed);
+            if !same {
+                ctx.request_repaint();
+            }
+        }
+        None => {
+            if control.word_on.swap(false, Ordering::Relaxed) {
+                ctx.request_repaint();
+            }
+        }
+    };
     while !control.stop.load(Ordering::Relaxed) && at < list.len() {
         loop {
             match made.try_recv() {
@@ -341,8 +382,10 @@ fn perform(
                 } else if t.elapsed() >= c.length() + c.pause {
                     done = Some(c.end);
                 } else {
-                    now = c.heard(t.elapsed().as_secs_f32());
+                    let heard = t.elapsed().as_secs_f32();
+                    now = c.heard(heard);
                     tell(now, &mut jump);
+                    light(c.word_at(heard));
                 }
             }
             (Some(c), None) => {
@@ -352,6 +395,7 @@ fn perform(
                     now = at;
                     tell(now, &mut jump);
                     if !paused {
+                        light(c.word_at(0.0));
                         sound = Playing(wav(&c.samples, volume() / 100.0));
                         play(&sound.0)?;
                         began = Some(Instant::now());

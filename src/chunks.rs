@@ -11,6 +11,7 @@ use crate::g2p::{self, Json};
 use crate::names::Names;
 use crate::phonemize::Phonemizer;
 use crate::voice::RATE;
+use crate::words;
 
 /// The graph output of the model's token lengths in frames (html `DURATIONS`); `onnxpatch` adds it.
 pub const DURATIONS: &str = "/Clip_output_0";
@@ -37,6 +38,14 @@ pub struct Sentence<'a> {
     pub to: usize,
 }
 
+/// A word of the text and when its sound starts, in seconds of the call's samples.
+pub struct Timed {
+    pub block: usize,
+    pub from: usize,
+    pub to: usize,
+    pub start: f32,
+}
+
 /// The sound of the sentences `from..end` of the list, all of one paragraph.
 pub struct Chunk {
     pub from: usize,
@@ -46,6 +55,8 @@ pub struct Chunk {
     /// Where each sentence ends, in seconds of `samples`: tells which one is heard.
     marks: Vec<f32>,
     pub samples: Vec<f32>,
+    /// The words of the call in the order they are said; empty when the model gave no lengths.
+    pub words: Vec<Timed>,
     /// Silence after the sound.
     pub pause: Duration,
 }
@@ -53,6 +64,11 @@ pub struct Chunk {
 impl Chunk {
     pub fn length(&self) -> Duration {
         Duration::from_millis((self.samples.len() * 1000 / RATE) as u64)
+    }
+
+    /// The word said `seconds` after the sound began (html `ttsWordLoop`: it counts 20 ms early).
+    pub fn word_at(&self, seconds: f32) -> Option<&Timed> {
+        self.words.iter().rev().find(|w| w.start <= seconds + 0.02).or(self.words.first())
     }
 
     /// The sentence heard `seconds` after the sound began.
@@ -104,7 +120,7 @@ impl Maker {
         }
         let total = sounds.len().max(1) as f32;
         let ids = g2p::pack(&sounds);
-        let (samples, marks) = if ids.len() > 2 {
+        let (samples, marks, words) = if ids.len() > 2 {
             // The phonemes of the call: `pack` may cut a long sentence.
             let kept = ids.len() - 2;
             let (wave, frames) = synthesize(&mut self.session, ids, self.voice, speed)?;
@@ -122,13 +138,43 @@ impl Maker {
                     None => e as f32 / total * seconds,
                 })
                 .collect();
-            (samples, marks)
+            let mut timed = Vec::new();
+            if !at.is_empty() {
+                for (k, s) in list[from..end].iter().enumerate() {
+                    let lo = if k == 0 { 0 } else { ends[k - 1] };
+                    let (lo, hi) = (lo.min(kept), ends[k].min(kept));
+                    let text = &s.whole[s.from..s.to];
+                    let ps: Vec<char> = sounds[lo..hi].iter().map(|(c, _)| *c).collect();
+                    let found = words::text_words(text);
+                    if found.is_empty() || ps.is_empty() {
+                        continue;
+                    }
+                    let n = found.len();
+                    let (mut counts, mut lens) = (vec![1usize; n], vec![1usize; n]);
+                    if words::runs(&ps, lo).len() != n {
+                        // Each word on its own tells how many runs and letters it makes.
+                        counts.clear();
+                        lens.clear();
+                        for &(a, b) in &found {
+                            let own: Vec<char> = self.sounds(&text[a..b]).into_iter().map(|(c, _)| c).collect();
+                            let r = words::runs(&own, 0);
+                            counts.push(r.len());
+                            lens.push(r.iter().map(|x| x.len).sum());
+                        }
+                    }
+                    let times = words::times(&ps, lo, &at, &counts, &lens);
+                    for (&(a, b), t) in found.iter().zip(times) {
+                        timed.push(Timed { block: s.block, from: s.from + a, to: s.from + b, start: (t.0 - offset).clamp(0.0, seconds) });
+                    }
+                }
+            }
+            (samples, marks, timed)
         } else {
-            (Vec::new(), vec![0.0; ends.len()])
+            (Vec::new(), vec![0.0; ends.len()], Vec::new())
         };
         let paragraph_end = list.get(end).filter(same).is_none();
         let pause = pause(&first.whole[first.from..list[end - 1].to], paragraph_end);
-        Ok(Chunk { from, end, speed, marks, samples, pause })
+        Ok(Chunk { from, end, speed, marks, samples, words, pause })
     }
 }
 

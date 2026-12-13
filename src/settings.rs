@@ -12,9 +12,10 @@ const SHELF_SCALE: &str = "shelf_scale";
 const VOICE_FOLDER: &str = "tts_dir";
 const VOICE_SPEED: &str = "tts_speed";
 const VOICE_VOLUME: &str = "tts_volume";
+const VOICE_HIGHLIGHT: &str = "tts_highlight";
 
 /// Text size, contents width, display settings, library view (grid, cover size), read aloud (speed, volume).
-type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32), (f32, f32));
+type Values = (f32, Option<f32>, [f32; look::COUNT], (bool, f32), (f32, f32, usize));
 
 /// The settings as last written, and when.
 #[derive(Default)]
@@ -62,6 +63,11 @@ impl App {
         if let Ok(Some(v)) = number(VOICE_VOLUME) {
             voice::set_volume(v);
         }
+        if let Ok(Some(v)) = db.setting(VOICE_HIGHLIGHT) {
+            if let Ok(i) = v.parse::<usize>() {
+                voice::set_highlight(i);
+            }
+        }
         keys::load(|key| db.setting(key).ok().flatten());
         self.stored.values = self.snapshot();
     }
@@ -96,7 +102,7 @@ impl App {
     }
 
     fn snapshot(&self) -> Values {
-        (self.size, self.sidebar.width, look::snapshot(), (self.recents.grid, self.recents.scale), (voice::speed(), voice::volume()))
+        (self.size, self.sidebar.width, look::snapshot(), (self.recents.grid, self.recents.scale), (voice::speed(), voice::volume(), voice::highlight()))
     }
 
     /// Writes the settings if one changed.
@@ -112,6 +118,7 @@ impl App {
         done = done.and_then(|()| db.set_setting(SHELF_SCALE, &(now.3).1.to_string()));
         done = done.and_then(|()| db.set_setting(VOICE_SPEED, &(now.4).0.to_string()));
         done = done.and_then(|()| db.set_setting(VOICE_VOLUME, &(now.4).1.to_string()));
+        done = done.and_then(|()| db.set_setting(VOICE_HIGHLIGHT, &(now.4).2.to_string()));
         for (key, v) in look::KEYS.iter().zip(now.2) {
             done = done.and_then(|()| db.set_setting(key, &v.to_string()));
         }

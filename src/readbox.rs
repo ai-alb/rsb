@@ -1,7 +1,7 @@
 //! The read aloud dialog (html `#vp`: markup 381-395, CSS 83-129, 168-175, 198, 238-245): voice, voice folder, speed, volume.
 //! Top right under the bar. It stays open until its cross is pressed: no press outside, no Esc, no other panel closes it
-//! (html 2746). Rows as the html `7h` rule makes them: 10 px above and below, a `--sep` line between. The Highlight and
-//! Pronunciation rows come with their own slices.
+//! (html 2746). Rows as the html `7h` rule makes them: 10 px above and below, a `--sep` line between. The Pronunciation row
+//! comes with its own slice.
 
 use std::time::Instant;
 
@@ -65,7 +65,7 @@ impl ReadBox {
         let room = (screen.bottom() - BOTTOM - at.y - 2.0 * (pad + BORDER)).max(80.0);
         let inner = width - 2.0 * (pad + BORDER);
         let (mut request, mut close) = (None, false);
-        let (mut pick, mut speed, mut volume) = (voice.pick, voice::speed(), voice::volume());
+        let (mut pick, mut speed, mut volume, mut highlight) = (voice.pick, voice::speed(), voice::volume(), voice::highlight());
         let folder = voice.folder();
         let missing: Vec<&str> = voice::FILES.into_iter().filter(|name| !folder.join(name).is_file()).collect();
         let area = egui::Area::new(egui::Id::unique("read aloud dialog")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
@@ -136,6 +136,21 @@ impl ReadBox {
                     display::split(ui, colors, true);
                     display::row(ui, colors, "Volume", &mut volume, voice::VOLUME, 5.0, " %");
                     display::split(ui, colors, true);
+                    // How the word being read is marked (html `#hls`).
+                    ui.label(egui::RichText::new("Highlight").font(widgets::bold(TEXT)));
+                    ui.add_space(NAME_GAP);
+                    let marks = egui::ComboBox::from_id_salt("read aloud highlight")
+                        .selected_text(voice::HIGHLIGHTS[highlight.min(voice::HIGHLIGHTS.len() - 1)])
+                        .width(ui.available_width() - 8.0)
+                        .popup_style(egui::style::StyleModifier::new(display::list_style(colors)))
+                        .show_ui(ui, |ui| {
+                            for (i, name) in voice::HIGHLIGHTS.iter().enumerate() {
+                                ui.selectable_value(&mut highlight, i, *name);
+                            }
+                        });
+                    let n = display::alt_wheel_list(ui, marks.response.rect);
+                    highlight = (highlight as i32 - n).clamp(0, voice::HIGHLIGHTS.len() as i32 - 1) as usize;
+                    display::split(ui, colors, true);
                     // The last row (html `#wh2`): 12 px, 70 %.
                     let tip = "Tip: Alt + scroll over Voice, Speed or Volume changes them. This pane stays open until you press \u{d7}.";
                     library::put(ui, tip, small, wide, 5, muted);
@@ -146,6 +161,7 @@ impl ReadBox {
         voice.pick = pick;
         voice::set_speed(speed);
         voice::set_volume(volume);
+        voice::set_highlight(highlight);
         if close {
             self.open = false;
         }

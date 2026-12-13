@@ -42,6 +42,7 @@ mod view;
 mod readbox;
 mod voice;
 mod walk;
+mod words;
 mod widgets;
 
 use std::collections::HashMap;

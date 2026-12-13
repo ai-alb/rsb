@@ -260,6 +260,8 @@ impl eframe::App for App {
             }
             // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.
             let read = self.reading.as_ref().map(|f| (f.block, f.from..f.to)).or_else(|| self.read_at.clone());
+            // The word being said, or its sentence when the model gave no word times; none when the highlight is off.
+            let lit = if voice::highlight() == 3 { None } else { self.voice.word().or_else(|| self.read_at.clone()) };
             let (mut spot, mut restoring) = (None, false);
             let out = area.show(ui, |ui| {
                 // Page zoom: the column grows and shrinks with the text, never wider than the window.
@@ -292,7 +294,7 @@ impl eframe::App for App {
                         self.glide.column(ui.cursor().left(), width);
                         ui.spacing_mut().item_spacing.y = body * look::paragraph();
                         restoring = restore.is_some();
-                        let (first, into, found) = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, hold, mark, read, &mut hits);
+                        let (first, into, found) = view::show_blocks(ui, book, &mut self.heights, &mut self.galleys, &mut self.textures, body, restore, hold, mark, read, lit, &mut hits);
                         spot = found;
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {

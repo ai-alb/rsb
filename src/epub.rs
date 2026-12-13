@@ -7,8 +7,28 @@ use crate::pictures::{self, Picture};
 /// Largest single unpacked entry accepted.
 const MAX_ENTRY: usize = 32 << 20;
 
+/// A stretch of a block's text that is a link and/or raised (footnote marks). Byte range of `Block::text`.
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    /// Index into `Book::links`.
+    pub link: Option<usize>,
+    pub sup: bool,
+}
+
+/// Where a link goes. `Anchor` only lives while the book is read; `open` turns it into `Block` or `Dead`.
+pub enum Link {
+    Url(String),
+    Anchor { file: String, frag: String },
+    /// Index into `Book::blocks`.
+    Block(usize),
+    /// Target not in the book.
+    Dead,
+}
+
 pub struct Block {
     pub text: String,
+    pub spans: Vec<Span>,
     pub heading: bool,
     /// First block of a spine file.
     pub chapter_start: bool,
@@ -20,6 +40,7 @@ pub struct Book {
     pub title: String,
     pub blocks: Vec<Block>,
     pub pictures: Vec<Picture>,
+    pub links: Vec<Link>,
     /// Chapters that could not be read or parsed.
     pub failed: usize,
 }
@@ -143,18 +164,85 @@ fn resolve(base: &str, href: &str) -> String {
     parts.join("/")
 }
 
-fn flush(text: &mut String, heading: bool, out: &mut Vec<Block>) {
-    let t = text.trim_matches(|c: char| c.is_ascii_whitespace());
-    if !t.is_empty() {
-        out.push(Block { text: t.to_owned(), heading, chapter_start: false, picture: None });
+/// Text of the block being read, with its styled stretches.
+#[derive(Default)]
+struct Run {
+    text: String,
+    spans: Vec<Span>,
+    /// Link and raised-text state the next characters get.
+    link: Option<usize>,
+    sup: u32,
+    /// Where the stretch since the last state change started.
+    seg: usize,
+}
+
+impl Run {
+    /// Ends the stretch before a state change; call before changing `link` or `sup`.
+    fn mark(&mut self) {
+        let end = self.text.len();
+        if end > self.seg && (self.link.is_some() || self.sup > 0) {
+            self.spans.push(Span { start: self.seg, end, link: self.link, sup: self.sup > 0 });
+        }
+        self.seg = end;
     }
-    text.clear();
+}
+
+fn flush(run: &mut Run, heading: bool, out: &mut Vec<Block>) {
+    run.mark();
+    let ws = |c: char| c.is_ascii_whitespace();
+    let t = run.text.trim_matches(ws);
+    if !t.is_empty() {
+        let lead = run.text.len() - run.text.trim_start_matches(ws).len();
+        let max = t.len();
+        let spans: Vec<Span> = run
+            .spans
+            .drain(..)
+            .filter_map(|s| {
+                let start = s.start.saturating_sub(lead);
+                let end = s.end.saturating_sub(lead).min(max);
+                (end > start).then_some(Span { start, end, ..s })
+            })
+            .collect();
+        out.push(Block { text: t.to_owned(), spans, heading, chapter_start: false, picture: None });
+    }
+    run.text.clear();
+    run.spans.clear();
+    run.seg = 0;
+}
+
+/// What `blocks` needs to know about the file it reads.
+struct Ctx<'a> {
+    /// Zip path of the file and its folder.
+    file: &'a str,
+    dir: &'a str,
+    /// (file, id) -> first block at that id.
+    anchors: &'a mut HashMap<(String, String), usize>,
+    links: &'a mut Vec<Link>,
+}
+
+/// A link a reader can follow: http(s) / mailto, or a place in this book. Other schemes are ignored.
+fn classify(href: &str, ctx: &Ctx) -> Option<Link> {
+    let href = href.trim();
+    if href.is_empty() {
+        return None;
+    }
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
+        return Some(Link::Url(href.to_owned()));
+    }
+    let before_path = href.split(['/', '#', '?']).next().unwrap_or("");
+    if before_path.contains(':') {
+        return None;
+    }
+    let (path, frag) = href.split_once('#').unwrap_or((href, ""));
+    let file = if path.is_empty() { ctx.file.to_owned() } else { resolve(ctx.dir, path) };
+    Some(Link::Anchor { file, frag: frag.to_owned() })
 }
 
 /// Document-order walk without recursion (a deeply nested file must not overflow the stack).
-fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str) -> Option<usize>) {
+fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str) -> Option<usize>, ctx: &mut Ctx) {
     use roxmltree::NodeType;
-    let mut text = String::new();
+    let mut run = Run::default();
     let mut heading = false;
     let mut stack = vec![(body, false)];
     while let Some((node, closing)) = stack.pop() {
@@ -162,9 +250,9 @@ fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str
             NodeType::Text => {
                 for c in node.text().unwrap_or("").chars() {
                     if !c.is_ascii_whitespace() {
-                        text.push(c);
-                    } else if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') {
-                        text.push(' ');
+                        run.text.push(c);
+                    } else if !run.text.is_empty() && !run.text.ends_with(' ') && !run.text.ends_with('\n') {
+                        run.text.push(' ');
                     }
                 }
             }
@@ -179,13 +267,13 @@ fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str
                         .attribute("src")
                         .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
                         .or_else(|| node.attribute("href"));
-                    flush(&mut text, heading, out);
+                    flush(&mut run, heading, out);
                     match src.and_then(|s| load(s)) {
-                        Some(i) => out.push(Block { text: String::new(), heading: false, chapter_start: false, picture: Some(i) }),
+                        Some(i) => out.push(Block { text: String::new(), spans: Vec::new(), heading: false, chapter_start: false, picture: Some(i) }),
                         None => {
                             if let Some(alt) = node.attribute("alt").filter(|a| !a.trim().is_empty()) {
-                                text.push_str(&format!("[image: {}]", alt.trim()));
-                                flush(&mut text, false, out);
+                                run.text.push_str(&format!("[image: {}]", alt.trim()));
+                                flush(&mut run, false, out);
                             }
                         }
                     }
@@ -194,11 +282,33 @@ fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str
                 let is_block = is_heading
                     || matches!(name, "p" | "div" | "li" | "tr" | "blockquote" | "section" | "pre" | "hr" | "table" | "ul" | "ol" | "figure" | "figcaption" | "dt" | "dd");
                 if is_block {
-                    flush(&mut text, heading, out);
+                    flush(&mut run, heading, out);
                     heading = is_heading && !closing;
                 }
-                if name == "br" && !closing && !text.is_empty() {
-                    text.push('\n');
+                if !closing {
+                    // Link targets: the block this element starts in.
+                    let id = node.attribute("id").or_else(|| if name == "a" { node.attribute("name") } else { None });
+                    if let Some(id) = id {
+                        ctx.anchors.entry((ctx.file.to_owned(), id.to_owned())).or_insert(out.len());
+                    }
+                }
+                if name == "a" {
+                    if let Some(link) = node.attribute("href").and_then(|h| classify(h, ctx)) {
+                        run.mark();
+                        if closing {
+                            run.link = None;
+                        } else {
+                            ctx.links.push(link);
+                            run.link = Some(ctx.links.len() - 1);
+                        }
+                    }
+                }
+                if name == "sup" {
+                    run.mark();
+                    run.sup = if closing { run.sup.saturating_sub(1) } else { run.sup + 1 };
+                }
+                if name == "br" && !closing && !run.text.is_empty() {
+                    run.text.push('\n');
                 }
                 if !closing {
                     stack.push((node, true));
@@ -209,7 +319,7 @@ fn blocks(body: roxmltree::Node, out: &mut Vec<Block>, load: &mut dyn FnMut(&str
             _ => {}
         }
     }
-    flush(&mut text, heading, out);
+    flush(&mut run, heading, out);
 }
 
 pub fn open(data: &[u8]) -> Result<Book, &'static str> {
@@ -238,7 +348,8 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
         .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
         .collect();
 
-    let mut book = Book { title, blocks: Vec::new(), pictures: Vec::new(), failed: 0 };
+    let mut book = Book { title, blocks: Vec::new(), pictures: Vec::new(), links: Vec::new(), failed: 0 };
+    let mut anchors: HashMap<(String, String), usize> = HashMap::new();
     // Zip path -> picture index, so a repeated picture is stored once.
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
     for item in opf.descendants().filter(|n| n.tag_name().name() == "itemref") {
@@ -254,16 +365,25 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
                 if let Some(body) = doc.descendants().find(|n| n.tag_name().name() == "body") {
                     let start = book.blocks.len();
                     let pictures = &mut book.pictures;
-                    blocks(body, &mut book.blocks, &mut |src| {
-                        let file = resolve(dir, src);
-                        *seen.entry(file).or_insert_with_key(|file| {
-                            let picture = pictures::probe(zip.bytes(file)?)?;
-                            pictures.push(picture);
-                            Some(pictures.len() - 1)
-                        })
-                    });
+                    let file = path.as_deref().unwrap_or("");
+                    let mut ctx = Ctx { file, dir, anchors: &mut anchors, links: &mut book.links };
+                    blocks(
+                        body,
+                        &mut book.blocks,
+                        &mut |src| {
+                            let file = resolve(dir, src);
+                            *seen.entry(file).or_insert_with_key(|file| {
+                                let picture = pictures::probe(zip.bytes(file)?)?;
+                                pictures.push(picture);
+                                Some(pictures.len() - 1)
+                            })
+                        },
+                        &mut ctx,
+                    );
                     if let Some(first) = book.blocks.get_mut(start) {
                         first.chapter_start = true;
+                        // A link to the file itself, or with an unknown id, lands at its start.
+                        anchors.entry((file.to_owned(), String::new())).or_insert(start);
                     }
                 }
             }
@@ -272,6 +392,16 @@ pub fn open(data: &[u8]) -> Result<Book, &'static str> {
     }
     if book.blocks.is_empty() {
         return Err("Nothing readable in this book.");
+    }
+    let last = book.blocks.len() - 1;
+    for link in &mut book.links {
+        let target = match &*link {
+            Link::Anchor { file, frag } => Some(anchors.get(&(file.clone(), frag.clone())).or_else(|| anchors.get(&(file.clone(), String::new()))).copied()),
+            _ => None,
+        };
+        if let Some(target) = target {
+            *link = target.map_or(Link::Dead, |b| Link::Block(b.min(last)));
+        }
     }
     Ok(book)
 }

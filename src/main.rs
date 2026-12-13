@@ -2,6 +2,7 @@
 
 mod epub;
 mod fonts;
+mod inline;
 mod pictures;
 mod scroll;
 mod theme;
@@ -30,6 +31,10 @@ const BACK_PCT: f32 = 60.0;
 /// Blocks this far (points) beyond the window are measured once, so their real height is known before they scroll in
 /// (a height change above the window would shift the text on screen). Measured blocks off screen cost nothing.
 const NEAR: f32 = 800.0;
+/// Jumps remembered for Back.
+const HISTORY: usize = 100;
+/// Frames a jump target is held at the top while the blocks above it are measured.
+const SETTLE: u8 = 2;
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
 #[derive(Default)]
@@ -50,6 +55,10 @@ struct App {
     top: usize,
     /// Block to bring back to the top after a re-layout.
     restore: Option<usize>,
+    /// First block on screen before each link jump, newest last (Back).
+    history: Vec<usize>,
+    /// Block to bring to the top again for a few frames after a jump: blocks above it get measured meanwhile.
+    settle: Option<(usize, u8)>,
     /// Smooth wheel scrolling.
     glide: scroll::Glide,
     /// Decoded pictures; None = could not be decoded.
@@ -77,6 +86,8 @@ impl App {
                 self.opened = self.opened.wrapping_add(1);
                 self.top = 0;
                 self.restore = None;
+                self.history.clear();
+                self.settle = None;
                 self.textures.clear();
                 self.glide = Default::default();
                 self.book = Some(book);
@@ -86,12 +97,43 @@ impl App {
     }
 }
 
+impl App {
+    /// A click on link `link` of the open book.
+    fn follow(&mut self, ctx: &egui::Context, link: usize) {
+        let Some(book) = &self.book else { return };
+        match book.links.get(link) {
+            Some(epub::Link::Block(block)) => {
+                let block = *block;
+                if self.history.len() >= HISTORY {
+                    self.history.remove(0);
+                }
+                self.history.push(self.top);
+                self.jump(ctx, block);
+            }
+            Some(epub::Link::Url(url)) => {
+                // No shell: the address is one argument. `epub::classify` lets only http, https and mailto through.
+                let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
+            }
+            _ => self.message = Some(("Link target not available.".to_owned(), Instant::now())),
+        }
+    }
+
+    /// Brings `block` to the top.
+    fn jump(&mut self, ctx: &egui::Context, block: usize) {
+        self.restore = Some(block);
+        self.settle = Some((block, SETTLE));
+        self.glide.stop();
+        ctx.request_repaint();
+    }
+}
+
 /// Lays out only the blocks near the screen; the others reserve their height.
 /// Returns the first block on screen.
-fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>) -> usize {
+fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textures: &mut Textures, body: f32, restore: Option<usize>, click: &mut Option<usize>) -> usize {
     let text_color = theme::colors(TEXT_PCT, BACK_PCT).text;
     let heading_color = theme::colors(TEXT_PCT + 15.0, BACK_PCT).text;
     let line_color = theme::colors(TEXT_PCT, BACK_PCT).line;
+    let link_color = theme::colors(TEXT_PCT, BACK_PCT).link;
     let width = ui.available_width();
     let clip = ui.clip_rect();
     let zoom = body / BODY_SIZE;
@@ -141,16 +183,26 @@ fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], textur
             // Height known and not on screen: nothing to lay out or paint.
             ui.allocate_space(egui::vec2(width, *height)).1
         } else {
-            let format = egui::TextFormat {
-                font_id: egui::FontId::proportional(size),
-                color: if block.heading { heading_color } else { text_color },
-                line_height: Some(size * LINE),
-                ..Default::default()
-            };
-            let mut job = egui::text::LayoutJob::single_section(block.text.clone(), format);
-            job.justify = !block.heading;
-            let rect = ui.add(egui::Label::new(job).wrap()).rect;
+            let color = if block.heading { heading_color } else { text_color };
+            let job = inline::job(block, size, LINE, color, link_color, width);
+            let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
+            let (pos, galley, response) = egui::Label::new(galley).layout_in_ui(ui);
+            let rect = response.rect;
             *height = rect.height();
+            if ui.is_rect_visible(rect) {
+                egui::text_selection::LabelSelectionState::label_text_selection(ui, &response, pos, galley.clone(), color, egui::Stroke::NONE);
+                if !block.spans.is_empty() {
+                    let link = |p: egui::Pos2| inline::link_at(block, &galley, p - pos);
+                    if response.hovered() && response.hover_pos().and_then(link).is_some() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if response.clicked() {
+                        if let Some(l) = response.interact_pointer_pos().and_then(link) {
+                            *click = Some(l);
+                        }
+                    }
+                }
+            }
             rect
         };
         if first.is_none() && rect.bottom() > clip.top() + 1.0 {
@@ -184,6 +236,15 @@ impl eframe::App for App {
                 self.glide.stop();
             }
         }
+        // Back: B or Alt + Left, to where the last link was clicked.
+        let back = ui.input(|i| i.key_pressed(egui::Key::B) || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)));
+        if back {
+            if let Some(block) = self.history.pop() {
+                let ctx = ui.ctx().clone();
+                self.jump(&ctx, block);
+            }
+        }
+        let mut clicked: Option<usize> = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
@@ -213,14 +274,21 @@ impl eframe::App for App {
                     self.heights.fill(0.0);
                     self.restore = Some(self.top);
                 }
-                let restore = self.restore.take();
+                let mut restore = self.restore.take();
+                if restore.is_none() {
+                    if let Some((block, left)) = self.settle {
+                        restore = Some(block);
+                        self.settle = (left > 1).then_some((block, left - 1));
+                        ui.ctx().request_repaint();
+                    }
+                }
                 let margin = (ui.available_width() - width) / 2.0;
                 ui.horizontal_top(|ui| {
                     ui.add_space(margin);
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = body * PARAGRAPH;
-                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore);
+                        let first = show_blocks(ui, book, &mut self.heights, &mut self.textures, body, restore, &mut clicked);
                         // In a restore frame the view has not moved yet: keep the old value.
                         if restore.is_none() {
                             self.top = first;
@@ -248,6 +316,10 @@ impl eframe::App for App {
                 }
             }
         });
+        if let Some(link) = clicked {
+            let ctx = ui.ctx().clone();
+            self.follow(&ctx, link);
+        }
     }
 }
 

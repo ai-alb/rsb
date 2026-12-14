@@ -8,6 +8,7 @@ mod contents;
 mod copymenu;
 mod css;
 mod chunks;
+mod clauses;
 mod db;
 mod define;
 mod display;

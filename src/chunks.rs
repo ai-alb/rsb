@@ -1,5 +1,5 @@
-//! Read aloud: the sentences of the text, put together into calls of the model, the sound of one call and the pause after it
-//! (`design.md` D3). A call with several sentences reads more lively than one sentence alone.
+//! Read aloud: the sentences of the text, the sound of one sentence made clause by clause and the pause after it (`design.md` D3,
+//! Clause calls). The model gets one clause at a time (`clauses.rs`), with the clauses before it as context.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::clauses::{self, Clause};
 use crate::g2p::{self, Json};
 use crate::names::Names;
 use crate::phonemize::Phonemizer;
@@ -19,38 +20,20 @@ pub const DURATIONS: &str = "/Clip_output_0";
 const FRAME: f32 = 0.025;
 const AHEAD: f32 = 3.0 * FRAME;
 
-/// Phonemes that one call is filled up to. A single sentence may be longer (`g2p::pack` cuts it).
+/// Phonemes that one call may have: the clause and the clauses before it. The oldest of those goes first when there are more.
 const FULL: usize = 380;
-/// A sentence with fewer phonemes is not left alone at the end of a paragraph.
-const SHORT: usize = 80;
 /// Silence that `trim` keeps before the first sound and after the last, in milliseconds.
 const LEAD: usize = 40;
 const TAIL: usize = 120;
-/// Extra silence the call gets inside, seconds, by the mark that ends the part. The model's own stop at a mark is short.
-/// Placeholder values until the user has listened.
-const ELLIPSIS: f32 = 0.55;
-/// Width in ms of the window that looks for the quietest moment of a stop.
-const QUIET: usize = 10;
-fn gap(mark: char) -> f32 {
-    match mark {
-        '.' | '!' | '?' | '\u{2026}' => 0.30,
-        ';' | ':' => 0.22,
-        '\u{2014}' | '\u{2013}' => 0.18,
-        ',' => 0.25,
-        _ => 0.0,
-    }
-}
-/// Sentences before a clicked one that are made with it, so that it does not start flat.
-const CONTEXT: usize = 2;
-/// Seconds kept before a clicked word when the sound ahead of it is cut away.
+/// Seconds kept before a clicked word when the sound ahead of it is cut away and no quiet place is found.
 const CUT_LEAD: f32 = 0.03;
 /// The fade at the two cut edges, in milliseconds: a cut in the middle of a wave clicks.
 const FADE: usize = 5;
-/// The fade in after an added silence, in milliseconds.
-const JOIN: usize = 10;
-/// The fade out before an added silence, in milliseconds: the end of `hill`, `one`, `miss` rings on into the stop, a short fade
-/// is heard as a hard stop (`t`, `th`). A longer one lets the word die away.
-const OUT: usize = 40;
+/// Where the sound of the clauses before a clause is cut away: the middle of the last stretch of `QUIET_RUN` windows of 10 ms in the
+/// `LOOK` seconds before the clause whose rms is below `QUIET_RMS` (ear test `b5-clean.wav`, user 2026-12-14). None: no context.
+const LOOK: f32 = 0.2;
+const QUIET_RMS: f32 = 0.01;
+const QUIET_RUN: usize = 4;
 
 /// One sentence: its block, the text of the block and its bytes in that text.
 #[derive(Clone, Copy)]
@@ -69,13 +52,13 @@ pub struct Timed {
     pub start: f32,
 }
 
-/// The sound of the sentences `from..end` of the list, all of one paragraph.
+/// The sound of the sentence `from..end` of the list (one sentence since v0.95).
 pub struct Chunk {
     pub from: usize,
     pub end: usize,
     /// The speed it was made with: one made ahead is made again when the user has changed it.
     pub speed: f32,
-    /// The clicked byte the call starts from; None for a call of whole sentences.
+    /// The clicked byte the sound starts from; None for a whole sentence.
     pub word: Option<usize>,
     /// Where each sentence ends, in seconds of `samples`: tells which one is heard.
     marks: Vec<f32>,
@@ -117,10 +100,9 @@ impl Maker {
         g2p::sounds(text, &self.phonemizer, &self.vocab, &mut self.names)
     }
 
-    /// The call that starts at sentence `from`: as many whole sentences of its paragraph as fit.
+    /// The sound of sentence `from`.
     pub fn make(&mut self, list: &[Sentence], from: usize, speed: f32) -> Result<Chunk, String> {
         let Some(&first) = list.get(from) else { return Err("no sentence to read".to_owned()) };
-        let same = |s: &&Sentence| s.block == first.block;
         if dots(&first.whole[first.from..first.to]) {
             // No sound, a pause like the end of a sentence (the pause of a call has the silence of its sound in it: `LEAD`, `TAIL`).
             let ms = pause(".", false).as_millis() as usize + LEAD + TAIL;
@@ -128,36 +110,12 @@ impl Maker {
             let marks = vec![samples.len() as f32 / RATE as f32];
             return Ok(Chunk { from, end: from + 1, speed, word: None, marks, samples, words: Vec::new(), pause: Duration::ZERO });
         }
-        let mut end = from + 1;
-        let mut sounds = self.sounds(&first.whole[first.from..first.to]);
-        let mut ends = vec![sounds.len()];
-        while let Some(s) = list.get(end).filter(same) {
-            let more = self.sounds(&first.whole[first.from..s.to]);
-            if more.len() > FULL {
-                break;
-            }
-            sounds = more;
-            ends.push(sounds.len());
-            end += 1;
-        }
-        // One short sentence left for a call of its own would read flat: it takes the last one of this call with it.
-        if end - from > 2 && list.get(end + 1).filter(same).is_none() {
-            if let Some(s) = list.get(end).filter(same) {
-                if self.sounds(&first.whole[s.from..s.to]).len() < SHORT {
-                    end -= 1;
-                    ends.pop();
-                    sounds = self.sounds(&first.whole[first.from..list[end - 1].to]);
-                }
-            }
-        }
-        let (samples, marks, words) = self.render(&list[from..end], &sounds, &ends, speed)?;
-        let paragraph_end = list.get(end).filter(same).is_none();
-        let pause = pause(&first.whole[first.from..list[end - 1].to], paragraph_end);
-        Ok(Chunk { from, end, speed, word: None, marks, samples, words, pause })
+        let found = clauses::split(first.block, first.whole, first.from, first.to);
+        self.sentence(list, from, &found, 0, found[0].from, speed)
     }
 
-    /// The call for a click on byte `byte` of the block of sentence `from`: the sentences before it are made with it, then the
-    /// sound ahead of the clicked word is cut away. It plays to the end of that sentence.
+    /// The call for a click on byte `byte` of the block of sentence `from`: the sound starts at the clicked word and goes to the end
+    /// of that sentence.
     pub fn jump(&mut self, list: &[Sentence], from: usize, byte: usize, speed: f32) -> Result<Chunk, String> {
         let Some(&s) = list.get(from) else { return Err("no sentence to read".to_owned()) };
         let found = words::text_words(&s.whole[s.from..s.to]);
@@ -169,129 +127,144 @@ impl Maker {
             return Ok(chunk);
         };
         let target = s.from + a;
-        let mut lo = from.saturating_sub(CONTEXT);
-        // Too many phonemes for one call: the oldest sentence goes first.
-        let (sounds, ends) = loop {
-            let mut text = String::new();
-            let mut ends = Vec::new();
-            let mut sounds = Vec::new();
-            for p in &list[lo..=from] {
-                if !text.is_empty() {
-                    // A heading has no full stop: without one the next sentence starts in the middle of it (`In` reads as a name).
-                    if !text.ends_with(['.', '!', '?', '\u{2026}', '"', '\'', ')', '\u{201D}', '\u{2019}']) {
-                        text.push('.');
-                    }
-                    text.push(' ');
-                }
-                text.push_str(p.whole[p.from..p.to].trim());
-                sounds = self.sounds(&text);
-                ends.push(sounds.len());
-            }
-            if sounds.len() <= FULL || lo == from {
-                break (sounds, ends);
-            }
-            lo += 1;
-        };
-        // The words are timed against the text of each sentence without the white space around it, as it was said.
-        let parts: Vec<Sentence> = list[lo..=from]
-            .iter()
-            .map(|p| {
-                let text = &p.whole[p.from..p.to];
-                let start = p.from + (text.len() - text.trim_start().len());
-                Sentence { from: start, to: start + text.trim().len(), ..*p }
-            })
-            .collect();
-        let (mut samples, _, mut timed) = self.render(&parts, &sounds, &ends, speed)?;
-        match timed.iter().position(|w| w.block == s.block && w.from == target) {
-            Some(k) => {
-                let cut = (((timed[k].start - CUT_LEAD).max(0.0) * RATE as f32) as usize).min(samples.len());
-                samples.drain(..cut);
-                let n = (RATE * FADE / 1000).min(samples.len());
-                for (i, v) in samples.iter_mut().take(n).enumerate() {
-                    *v *= i as f32 / n as f32;
-                }
-                timed.drain(..k);
-                let gone = cut as f32 / RATE as f32;
-                for w in &mut timed {
-                    w.start = (w.start - gone).max(0.0);
-                }
-            }
-            // No word times from the model: the sentence from the clicked word, on its own (html `ttsSentences`).
-            None => {
-                let rest = Sentence { from: target, ..s };
-                let sounds = self.sounds(&s.whole[target..s.to]);
-                let ends = [sounds.len()];
-                (samples, _, timed) = self.render(&[rest], &sounds, &ends, speed)?;
+        let parts = clauses::split(s.block, s.whole, s.from, s.to);
+        let k = parts.iter().position(|c| target < c.to).unwrap_or(parts.len() - 1);
+        let mut chunk = self.sentence(list, from, &parts, k, target.max(parts[k].from), speed)?;
+        chunk.word = Some(byte);
+        Ok(chunk)
+    }
+
+    /// The sound of sentence `from`, clause by clause from clause `first` on, with the silence of each clause after it. `target`: the
+    /// byte where the sound of clause `first` starts.
+    fn sentence<'a>(&mut self, list: &[Sentence<'a>], from: usize, parts: &[Clause<'a>], first: usize, target: usize, speed: f32) -> Result<Chunk, String> {
+        let s = list[from];
+        let mut samples: Vec<f32> = Vec::new();
+        let mut words: Vec<Timed> = Vec::new();
+        for (k, c) in parts.iter().enumerate().skip(first) {
+            let before = clauses::context(list, from, parts, k);
+            let (sound, timed) = self.speak(&before, c, if k == first { target } else { c.from }, speed)?;
+            let shift = samples.len() as f32 / RATE as f32;
+            words.extend(timed.into_iter().map(|w| Timed { start: w.start + shift, ..w }));
+            samples.extend(sound);
+            if k + 1 < parts.len() {
+                samples.resize(samples.len() + (c.gap() * RATE as f32) as usize, 0.0);
             }
         }
         let end = from + 1;
         let paragraph_end = list.get(end).is_none_or(|n| n.block != s.block);
         let pause = pause(&s.whole[s.from..s.to], paragraph_end);
         let marks = vec![samples.len() as f32 / RATE as f32];
-        Ok(Chunk { from, end, speed, word: Some(byte), marks, samples, words: timed, pause })
+        Ok(Chunk { from, end, speed, word: None, marks, samples, words, pause })
     }
 
-    /// The sound of the sentences `parts`, whose phonemes are `sounds`, with where each one ends and when each word starts.
-    /// `ends`: the phonemes up to the end of each sentence.
-    fn render(&mut self, parts: &[Sentence], sounds: &[(char, i64)], ends: &[usize], speed: f32) -> Result<(Vec<f32>, Vec<f32>, Vec<Timed>), String> {
-        let total = sounds.len().max(1) as f32;
+    /// The sound and word times of clause `c` from byte `target` on. `before`: the clauses before it that are said in the same call, so
+    /// that it does not start flat; their sound is cut away where it is quiet. When there is no quiet place (or no word times to find
+    /// the clause by), the clause is made alone. A `target` inside the clause (a click) cuts at that word.
+    fn speak<'a>(&mut self, before: &[Clause<'a>], c: &Clause<'a>, target: usize, speed: f32) -> Result<(Vec<f32>, Vec<Timed>), String> {
+        // Too many phonemes for one call: the oldest clause before goes first.
+        let mut lo = 0;
+        let (sounds, ends) = loop {
+            let mut text = String::new();
+            let mut ends = Vec::new();
+            let mut sounds = Vec::new();
+            for p in before[lo..].iter().chain(std::iter::once(c)) {
+                if !text.is_empty() {
+                    // A part cut in the middle of a sentence has no mark: without one the next starts in the middle of it.
+                    if !text.ends_with(['.', '!', '?', '\u{2026}', '"', '\'', ')', '\u{201D}', '\u{2019}']) {
+                        text.push('.');
+                    }
+                    text.push(' ');
+                }
+                text.push_str(&p.spoken());
+                sounds = self.sounds(&text);
+                ends.push(sounds.len());
+            }
+            if sounds.len() <= FULL || lo >= before.len() {
+                break (sounds, ends);
+            }
+            lo += 1;
+        };
+        let before = &before[lo..];
+        let parts: Vec<Sentence> = before
+            .iter()
+            .chain(std::iter::once(c))
+            .map(|p| Sentence { block: p.block, whole: p.whole, from: p.from, to: p.to })
+            .collect();
+        let (mut samples, mut timed) = self.render(&parts, &sounds, &ends, speed)?;
+        let inside = target > c.from;
+        if before.is_empty() && !inside {
+            return Ok((samples, timed));
+        }
+        // The first word of the clause, or the clicked one.
+        let Some(k) = timed.iter().position(|w| w.block == c.block && w.from >= target) else {
+            // No word times: the clause alone, from the clicked word on (html `ttsSentences`).
+            let rest = Clause { from: target, ..*c };
+            return if before.is_empty() { self.speak(&[], &rest, target, speed) } else { self.speak(&[], c, target, speed) };
+        };
+        let start = timed[k].start;
+        let place = quiet_cut(&samples, start + AHEAD).or_else(|| inside.then(|| ((start - CUT_LEAD).max(0.0) * RATE as f32) as usize));
+        let Some(place) = place else { return self.speak(&[], c, target, speed) };
+        let place = place.min(samples.len());
+        samples.drain(..place);
+        let n = (RATE * FADE / 1000).min(samples.len());
+        for (i, v) in samples.iter_mut().take(n).enumerate() {
+            *v *= i as f32 / n as f32;
+        }
+        timed.drain(..k);
+        let gone = place as f32 / RATE as f32;
+        for w in &mut timed {
+            w.start = (w.start - gone).max(0.0);
+        }
+        Ok((samples, timed))
+    }
+
+    /// The sound of the clauses `parts`, whose phonemes are `sounds`, and when each word starts. `ends`: the phonemes up to the end of
+    /// each part.
+    fn render(&mut self, parts: &[Sentence], sounds: &[(char, i64)], ends: &[usize], speed: f32) -> Result<(Vec<f32>, Vec<Timed>), String> {
         let ids = g2p::pack(sounds);
-        let made = if ids.len() > 2 {
-            // The phonemes of the call: `pack` may cut a long sentence.
-            let kept = ids.len() - 2;
-            let (wave, frames) = synthesize(&mut self.session, ids, self.voice, speed)?;
-            let (cut, start) = trim(&wave);
-            let samples = fade(cut);
-            let seconds = samples.len() as f32 / RATE as f32;
-            let offset = start as f32 / RATE as f32;
-            // Token `e` is the last phoneme of a sentence that ends after `e` phonemes: its sound ends where token `e + 1` starts.
-            let at = if frames.len() == kept + 2 { starts(&frames) } else { Vec::new() };
-            let marks: Vec<f32> = ends
-                .iter()
-                .map(|&e| match at.get(e.min(kept) + 1) {
-                    Some(t) => (t - offset).clamp(0.0, seconds),
-                    // No lengths from the model: by the share of the phonemes.
-                    None => e as f32 / total * seconds,
-                })
-                .collect();
-            let mut timed = Vec::new();
-            if !at.is_empty() {
-                for (k, s) in parts.iter().enumerate() {
-                    let lo = if k == 0 { 0 } else { ends[k - 1] };
-                    let (lo, hi) = (lo.min(kept), ends[k].min(kept));
-                    let text = &s.whole[s.from..s.to];
-                    let ps: Vec<char> = sounds[lo..hi].iter().map(|(c, _)| *c).collect();
-                    let found = words::text_words(text);
-                    if found.is_empty() || ps.is_empty() {
-                        continue;
-                    }
-                    let n = found.len();
-                    let (mut counts, mut lens) = (vec![1usize; n], vec![1usize; n]);
-                    if words::runs(&ps, lo).len() != n {
-                        // Each word on its own tells how many runs and letters it makes.
-                        counts.clear();
-                        lens.clear();
-                        for &(a, b) in &found {
-                            let own: Vec<char> = self.sounds(&text[a..b]).into_iter().map(|(c, _)| c).collect();
-                            let r = words::runs(&own, 0);
-                            counts.push(r.len());
-                            lens.push(r.iter().map(|x| x.len).sum());
-                        }
-                    }
-                    let times = words::times(&ps, lo, &at, &counts, &lens);
-                    for (&(a, b), t) in found.iter().zip(times) {
-                        timed.push(Timed { block: s.block, from: s.from + a, to: s.from + b, start: (t.0 - offset).clamp(0.0, seconds) });
+        if ids.len() <= 2 {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        // The phonemes of the call: `pack` may cut a long sentence.
+        let kept = ids.len() - 2;
+        let (wave, frames) = synthesize(&mut self.session, ids, self.voice, speed)?;
+        let (cut, start) = trim(&wave);
+        let samples = fade(cut);
+        let seconds = samples.len() as f32 / RATE as f32;
+        let offset = start as f32 / RATE as f32;
+        let at = if frames.len() == kept + 2 { starts(&frames) } else { Vec::new() };
+        let mut timed = Vec::new();
+        if !at.is_empty() {
+            for (k, s) in parts.iter().enumerate() {
+                let lo = if k == 0 { 0 } else { ends[k - 1] };
+                let lo = lo.min(kept);
+                let hi = ends[k].min(kept).max(lo);
+                let text = &s.whole[s.from..s.to];
+                let ps: Vec<char> = sounds[lo..hi].iter().map(|(c, _)| *c).collect();
+                let found = words::text_words(text);
+                if found.is_empty() || ps.is_empty() {
+                    continue;
+                }
+                let n = found.len();
+                let (mut counts, mut lens) = (vec![1usize; n], vec![1usize; n]);
+                if words::runs(&ps, lo).len() != n {
+                    // Each word on its own tells how many runs and letters it makes.
+                    counts.clear();
+                    lens.clear();
+                    for &(a, b) in &found {
+                        let own: Vec<char> = self.sounds(&text[a..b]).into_iter().map(|(c, _)| c).collect();
+                        let r = words::runs(&own, 0);
+                        counts.push(r.len());
+                        lens.push(r.iter().map(|x| x.len).sum());
                     }
                 }
+                let times = words::times(&ps, lo, &at, &counts, &lens);
+                for (&(a, b), t) in found.iter().zip(times) {
+                    timed.push(Timed { block: s.block, from: s.from + a, to: s.from + b, start: (t.0 - offset).clamp(0.0, seconds) });
+                }
             }
-            // Silence to add at the stops of the text: (second in the call, length in seconds). Only when the sound is the whole text.
-            let gaps = if !at.is_empty() && kept == sounds.len() { stops(sounds, &at, offset, seconds, &samples) } else { Vec::new() };
-            let (samples, marks, timed) = widen(samples, marks, timed, gaps);
-            (samples, marks, timed)
-        } else {
-            (Vec::new(), vec![0.0; ends.len()], Vec::new())
-        };
-        Ok(made)
+        }
+        Ok((samples, timed))
     }
 }
 
@@ -317,7 +290,7 @@ const TITLES: [&str; 17] = ["mr", "mrs", "ms", "dr", "prof", "st", "mt", "jr", "
 
 /// The text before a white space ends in an abbreviation, so the full stop is not a sentence end: a title (`Mr.`), or letters with
 /// full stops (`U.S.`, `e.g.`) when the next word starts in lower case (`the U.S. and the U.K. agreed`).
-fn abbreviation(before: &str, after: &str) -> bool {
+pub fn abbreviation(before: &str, after: &str) -> bool {
     let from = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(k, c)| k + c.len_utf8());
     let word = before[from..].trim_start_matches(['"', '\'', '(', '[', '\u{201C}', '\u{2018}']).trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']);
     let Some(body) = word.strip_suffix('.') else { return false };
@@ -394,115 +367,33 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
     (&wave[start..end], start)
 }
 
-/// Where silence goes: in the middle of the model's own stop at each run of marks (`.` `,` `;` `:` `!` `?` `…` a dash), found by the
-/// phonemes, so that no word is cut. A run with `…` or two full stops gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
-/// is left to the pause after the call. Token `j` of the sounds is token `j + 1` of the call (the pad comes first) and sounds from
-/// `at[j + 1]` to `at[j + 2]`. The silence goes at the quietest moment of that token and the spaces beside it (`quietest`).
-fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32, samples: &[f32]) -> Vec<(f32, f32)> {
-    let mark = |c: char| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\u{2026}' | '\u{2014}' | '\u{2013}');
-    let mut out = Vec::new();
-    let mut j = 0;
-    while j < sounds.len() {
-        if !mark(sounds[j].0) {
-            j += 1;
-            continue;
-        }
-        let mut end = j;
-        while end + 1 < sounds.len() && mark(sounds[end + 1].0) {
-            end += 1;
-        }
-        let last = sounds[end + 1..].iter().all(|s| matches!(s.0, ' ' | '"' | '\'' | '\u{201C}' | '\u{201D}' | '\u{2018}' | '\u{2019}'));
-        if !last {
-            let run = &sounds[j..=end];
-            let dots = run.iter().filter(|s| s.0 == '.').count();
-            let length = if dots >= 2 || run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
-            let space = |k: usize| sounds.get(k).is_some_and(|s| s.0 == ' ');
-            // A space beside the run belongs to its stop: the model gives a mark one frame, and a lone `…` (`then … silence`) has no
-            // quiet moment of its own, the space next to it has.
-            let lo = if j > 0 && space(j - 1) { j } else { j + 1 };
-            let hi = if space(end + 1) { end + 3 } else { end + 2 };
-            if let (Some(&from), Some(&to)) = (at.get(lo), at.get(hi)) {
-                if length > 0.0 {
-                    // `starts` took `AHEAD` off for the highlight: the silence needs the true places, else it lands in the word before.
-                    let (from, to) = (((from + AHEAD) - offset).clamp(0.0, seconds), ((to + AHEAD) - offset).clamp(0.0, seconds));
-                    out.push((quietest(samples, from, to), length));
-                }
+/// Where the sound before second `t` can be cut away: the middle of the last stretch of at least `QUIET_RUN` windows of 10 ms in the
+/// `LOOK` seconds before `t` whose rms is below `QUIET_RMS`. None when there is no such stretch.
+fn quiet_cut(samples: &[f32], t: f32) -> Option<usize> {
+    let window = RATE * 10 / 1000;
+    if window == 0 {
+        return None;
+    }
+    let hi = ((t.max(0.0) * RATE as f32) as usize).min(samples.len());
+    let lo = hi.saturating_sub((LOOK * RATE as f32) as usize);
+    let (mut best, mut run, mut first) = (None, 0usize, 0usize);
+    let mut k = lo;
+    while k + window <= hi {
+        let rms = (samples[k..k + window].iter().map(|s| s * s).sum::<f32>() / window as f32).sqrt();
+        if rms < QUIET_RMS {
+            if run == 0 {
+                first = k;
             }
+            run += 1;
+            if run >= QUIET_RUN {
+                best = Some(first + run * window / 2);
+            }
+        } else {
+            run = 0;
         }
-        j = end + 1;
+        k += window;
     }
-    out
-}
-
-/// The quietest moment between seconds `from` and `to`: the middle of the `QUIET` ms window with the least sound in it. The model's own
-/// stop is not always silent, and a cut in the sound of the word before is heard. The middle of the span when it is shorter than the window.
-fn quietest(samples: &[f32], from: f32, to: f32) -> f32 {
-    let rate = RATE as f32;
-    let window = RATE * QUIET / 1000;
-    let middle = (from + to) / 2.0;
-    let (a, b) = ((from * rate) as usize, ((to * rate) as usize).min(samples.len()));
-    if window == 0 || b < a + window {
-        return middle;
-    }
-    let mut best = (f32::MAX, middle);
-    let mut k = a;
-    while k + window <= b {
-        let energy: f32 = samples[k..k + window].iter().map(|s| s.abs()).sum();
-        let centre = (k + window / 2) as f32 / rate;
-        if energy < best.0 || (energy == best.0 && (centre - middle).abs() < (best.1 - middle).abs()) {
-            best = (energy, centre);
-        }
-        k += window / 2;
-    }
-    best.1
-}
-
-/// The sound with silence put in at the given seconds. Marks (ends of sentences) and word starts move with it: a word that starts
-/// at the place of a gap comes after it, a mark after the place moves with it.
-fn widen(samples: Vec<f32>, mut marks: Vec<f32>, mut timed: Vec<Timed>, mut gaps: Vec<(f32, f32)>) -> (Vec<f32>, Vec<f32>, Vec<Timed>) {
-    if gaps.is_empty() {
-        return (samples, marks, timed);
-    }
-    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out = Vec::with_capacity(samples.len() + (gaps.iter().map(|g| g.1).sum::<f32>() * RATE as f32) as usize);
-    let mut done = 0usize;
-    for &(at, length) in &gaps {
-        let to = ((at.max(0.0) * RATE as f32) as usize).clamp(done, samples.len());
-        let part = out.len();
-        out.extend_from_slice(&samples[done..to]);
-        soften(&mut out[part..], done > 0, true);
-        out.resize(out.len() + (length * RATE as f32) as usize, 0.0);
-        done = to;
-    }
-    let part = out.len();
-    out.extend_from_slice(&samples[done..]);
-    soften(&mut out[part..], done > 0, false);
-    let moved = |t: f32, tie: bool| t + gaps.iter().filter(|g| if tie { g.0 <= t } else { g.0 < t }).map(|g| g.1).sum::<f32>();
-    for m in &mut marks {
-        *m = moved(*m, false);
-    }
-    for w in &mut timed {
-        w.start = moved(w.start, true);
-    }
-    (out, marks, timed)
-}
-
-/// Fades a piece of sound in (`JOIN`), out (`OUT`, a curve that is soft at both ends), or both, where silence was put next to it.
-fn soften(part: &mut [f32], head: bool, tail: bool) {
-    let len = part.len();
-    if head {
-        let n = (RATE * JOIN / 1000).min(len);
-        for i in 0..n {
-            part[i] *= i as f32 / n as f32;
-        }
-    }
-    if tail {
-        let n = (RATE * OUT / 1000).min(len);
-        for i in 0..n {
-            let gain = 0.5 - 0.5 * (std::f32::consts::PI * i as f32 / n as f32).cos();
-            part[len - 1 - i] *= gain;
-        }
-    }
+    best
 }
 
 /// The sound with a short fade in and out.

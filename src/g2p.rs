@@ -8,8 +8,8 @@ use crate::names::Names;
 use crate::numbers;
 use crate::phonemize::Phonemizer;
 
-/// Phoneme ids of one call, without the two pads.
-const MOST: usize = 400;
+/// Phoneme ids of one call, without the two pads: the model's own limit (512 ids with pads, 511 fails).
+const MOST: usize = 510;
 
 /// The parts of JSON that the voice files use.
 pub enum Json {
@@ -130,11 +130,13 @@ pub fn sounds(text: &str, phonemizer: &Phonemizer, vocab: &HashMap<String, Json>
 /// The model's input: the ids with the 0 pad at both ends, cut at a space when they are more than `MOST`.
 pub fn pack(known: &[(char, i64)]) -> Vec<i64> {
     let mut keep = known.len();
-    if keep + 1 > MOST {
-        keep = MOST - 1;
-        // Whole words: back to the last space.
-        if let Some(at) = known[..keep].iter().rposition(|(c, _)| *c == ' ') {
-            keep = at;
+    if keep > MOST {
+        keep = MOST;
+        // Whole words: back to the last space, unless a space follows the kept ids.
+        if known[keep].0 != ' ' {
+            if let Some(at) = known[..keep].iter().rposition(|(c, _)| *c == ' ') {
+                keep = at;
+            }
         }
     }
     let mut out = vec![0];

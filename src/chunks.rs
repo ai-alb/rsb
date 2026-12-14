@@ -324,10 +324,10 @@ pub fn abbreviation(before: &str, after: &str) -> bool {
         && after.trim_start().chars().next().is_some_and(char::is_lowercase)
 }
 
-/// The sentences of a block: `cut` without the parts that have no letter, except a part of only full stops (`......`).
+/// The sentences of a block: `cut` without the parts that have no letter or digit, except a part of only full stops (`......`).
 pub fn sentences(text: &str) -> Vec<&str> {
     let mut out = cut(text);
-    out.retain(|s| s.chars().any(char::is_alphabetic) || dots(s));
+    out.retain(|s| s.chars().any(char::is_alphanumeric) || dots(s));
     out
 }
 

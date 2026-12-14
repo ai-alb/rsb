@@ -289,15 +289,22 @@ impl Maker {
     }
 }
 
-/// Cuts a block at sentence ends; a long sentence also at a comma, a dash or a space. Every part is kept.
+/// Cuts a block at sentence ends; a long sentence also at a comma, a dash or a place for a breath. Every part is kept.
 pub fn cut(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut end_mark) = (0, false);
     for (i, ch) in text.char_indices() {
         let long = i - start;
-        if ch.is_whitespace() && ((end_mark && !abbreviation(&text[..i], &text[i..])) || long > 250 || (long > 150 && text[..i].ends_with([',', ';', ':', '\u{2014}', '\u{2013}']))) {
-            out.push(&text[start..i]);
-            start = i;
+        if ch.is_whitespace() {
+            if (end_mark && !abbreviation(&text[..i], &text[i..])) || (long > 150 && text[..i].ends_with([',', ';', ':', '\u{2014}', '\u{2013}'])) {
+                out.push(&text[start..i]);
+                start = i;
+            } else if long > 250 {
+                // No mark to cut at: a place for a breath, not just the first space (`breaks.rs`).
+                let at = crate::breaks::best_cut(text, start, i);
+                out.push(&text[start..at]);
+                start = at;
+            }
         }
         // A closing quote or bracket keeps the sentence end before it.
         end_mark = matches!(ch, '.' | '!' | '?' | '\u{2026}') || (end_mark && matches!(ch, '"' | '\'' | ')' | '\u{201D}' | '\u{2019}'));
@@ -344,9 +351,8 @@ fn pause(text: &str, paragraph_end: bool) -> Duration {
         Some('!') if !paragraph_end => 450,
         Some('.' | '?' | '\u{2026}') if !paragraph_end => 520,
         _ if paragraph_end => 800,
-        Some(',' | ';' | ':' | '\u{2014}' | '\u{2013}') => 330,
-        // Cut in the middle of a sentence.
-        _ => 0,
+        // A comma or a dash, or a long sentence cut in the middle (`cut`): the breath of a comma.
+        _ => 330,
     };
     // The sound has silence at both ends already.
     Duration::from_millis(whole.saturating_sub(LEAD + TAIL) as u64)

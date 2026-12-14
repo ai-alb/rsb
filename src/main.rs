@@ -34,6 +34,7 @@ mod panels;
 mod phonemize;
 mod pictures;
 mod prefs;
+mod pron;
 mod recents;
 mod scroll;
 mod search;

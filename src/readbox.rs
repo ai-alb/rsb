@@ -171,6 +171,11 @@ impl ReadBox {
 }
 
 impl App {
+    /// The pronunciation rules of the global list and of this book go to the voice (`pron.rs`).
+    fn load_pron(&self) {
+        crate::pron::set(crate::pron::load(self.db.as_ref(), self.path.as_deref()));
+    }
+
     /// The play button and its key: pause or go on while the voice reads, else read from the top block on screen.
     pub fn toggle_reading(&mut self, ctx: &egui::Context) {
         if self.voice.busy() {
@@ -181,6 +186,7 @@ impl App {
             } else {
                 let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
                 self.voice.book = self.path.clone();
+                self.load_pron();
                 self.voice.start(ctx, blocks, self.top, None);
             }
         }
@@ -196,6 +202,7 @@ impl App {
             } else {
                 let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
                 self.voice.book = self.path.clone();
+                self.load_pron();
                 self.voice.start(ctx, blocks, block, Some(byte));
             }
         }

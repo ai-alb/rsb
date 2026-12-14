@@ -34,6 +34,9 @@ const FADE: usize = 5;
 const LOOK: f32 = 0.2;
 const QUIET_RMS: f32 = 0.01;
 const QUIET_RUN: usize = 4;
+/// Sound louder than this between the quiet place and the clause is the end of the clause before (the burst of a `t` after its silent
+/// closure: `What? Yes.` cut in the closure gave `tyes`, user 2026-12-14): no cut then, the clause is made alone.
+const QUIET_AFTER: f32 = 0.03;
 
 /// One sentence: its block, the text of the block and its bytes in that text.
 #[derive(Clone, Copy)]
@@ -368,7 +371,8 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
 }
 
 /// Where the sound before second `t` can be cut away: the middle of the last stretch of at least `QUIET_RUN` windows of 10 ms in the
-/// `LOOK` seconds before `t` whose rms is below `QUIET_RMS`. None when there is no such stretch.
+/// `LOOK` seconds before `t` whose rms is below `QUIET_RMS`. None when there is no such stretch, or when a window louder than
+/// `QUIET_AFTER` lies between that stretch and the start of the word (`t` is `AHEAD` after it).
 fn quiet_cut(samples: &[f32], t: f32) -> Option<usize> {
     let window = RATE * 10 / 1000;
     if window == 0 {
@@ -376,7 +380,7 @@ fn quiet_cut(samples: &[f32], t: f32) -> Option<usize> {
     }
     let hi = ((t.max(0.0) * RATE as f32) as usize).min(samples.len());
     let lo = hi.saturating_sub((LOOK * RATE as f32) as usize);
-    let (mut best, mut run, mut first) = (None, 0usize, 0usize);
+    let (mut best, mut run, mut first, mut after) = (None, 0usize, 0usize, 0usize);
     let mut k = lo;
     while k + window <= hi {
         let rms = (samples[k..k + window].iter().map(|s| s * s).sum::<f32>() / window as f32).sqrt();
@@ -387,11 +391,22 @@ fn quiet_cut(samples: &[f32], t: f32) -> Option<usize> {
             run += 1;
             if run >= QUIET_RUN {
                 best = Some(first + run * window / 2);
+                after = k + window;
             }
         } else {
             run = 0;
         }
         k += window;
+    }
+    // The word starts `AHEAD` before `t`.
+    let word = hi.saturating_sub((AHEAD * RATE as f32) as usize);
+    let mut j = after;
+    while best.is_some() && j + window <= word {
+        let rms = (samples[j..j + window].iter().map(|s| s * s).sum::<f32>() / window as f32).sqrt();
+        if rms >= QUIET_AFTER {
+            return None;
+        }
+        j += window;
     }
     best
 }

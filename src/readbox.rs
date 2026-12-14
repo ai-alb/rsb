@@ -186,12 +186,11 @@ impl App {
         }
     }
 
-    /// A click on a word (html `ttsClick`): while the voice reads or is paused it goes on from there. With Alt, or after a jump
-    /// ended the reading, it starts there.
+    /// A click on a word (html `ttsClick`): while the voice reads or is paused it goes on from there. With Alt it starts there.
     pub fn read_from(&mut self, ctx: &egui::Context, block: usize, byte: usize, alt: bool) {
         if self.voice.busy() {
             self.voice.seek(block, byte);
-        } else if let Some(book) = self.book.as_ref().filter(|_| alt || self.voice.armed) {
+        } else if let Some(book) = self.book.as_ref().filter(|_| alt) {
             if book.partial {
                 self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
             } else {

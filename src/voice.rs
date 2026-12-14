@@ -121,8 +121,6 @@ pub struct Voice {
     pub book: Option<String>,
     /// Sentences already handed out by `controls`.
     seen: usize,
-    /// A jump ended the reading: the next plain click on a word starts it there (html `TTS.armed`).
-    pub armed: bool,
 }
 
 impl Voice {
@@ -162,14 +160,13 @@ impl Voice {
     pub fn stop(&mut self) {
         self.control.stop.store(true, Ordering::Relaxed);
         self.job = None;
-        self.armed = false;
     }
 
-    /// The view is about to jump elsewhere (html `ttsYield`): reading stops, or following it would pull the view back.
-    pub fn give_way(&mut self) {
+    /// The view is about to jump elsewhere (html `ttsYield`): reading pauses, or following it would pull the view back. The engine
+    /// stays on (user 2026-12-14): only the stop button or key, another book or an error ends it.
+    pub fn give_way(&self) {
         if self.busy() {
-            self.stop();
-            self.armed = true;
+            self.control.paused.store(true, Ordering::Relaxed);
         }
     }
 
@@ -393,7 +390,15 @@ fn perform(
             (chunk, next, began, jump) = (None, None, None, true);
         }
         if at >= list.len() {
-            break;
+            if list.is_empty() {
+                break;
+            }
+            // The end of the reading: the engine stays on, paused at the last sentence (user 2026-12-14). Play, Previous or a click
+            // on a word goes on from there.
+            control.paused.store(true, Ordering::Relaxed);
+            let last = list.len() - 1;
+            (at, now) = (last, last);
+            (chunk, next, asked, began) = (None, None, None, None);
         }
         loop {
             match made.try_recv() {

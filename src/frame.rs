@@ -415,7 +415,7 @@ impl eframe::App for App {
             theme::apply(ui.ctx());
         }
         // Another book: the reading ends.
-        if (self.voice.busy() || self.voice.armed) && self.voice.book != self.path {
+        if self.voice.busy() && self.voice.book != self.path {
             self.voice.stop();
         }
         if !self.voice.busy() {

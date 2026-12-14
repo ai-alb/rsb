@@ -127,6 +127,8 @@ impl App {
 
     /// Shows the library over the open book.
     pub fn open_library(&mut self) {
+        // Reading pauses: the library is no place for it (`give_way`, as for a jump).
+        self.voice.give_way();
         self.save();
         self.refresh_recents();
         self.note.dismiss();

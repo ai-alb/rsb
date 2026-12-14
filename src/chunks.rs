@@ -109,7 +109,7 @@ impl Maker {
         let Some(&first) = list.get(from) else { return Err("no sentence to read".to_owned()) };
         if dots(&first.whole[first.from..first.to]) {
             // No sound, a pause like the end of a sentence (the pause of a call has the silence of its sound in it: `LEAD`, `TAIL`).
-            let ms = pause(".", false).as_millis() as usize + LEAD + TAIL;
+            let ms = pause(".", false, speed).as_millis() as usize + LEAD + TAIL;
             let samples = vec![0.0; RATE * ms / 1000];
             let marks = vec![samples.len() as f32 / RATE as f32];
             return Ok(Chunk { from, end: from + 1, speed, word: None, marks, samples, words: Vec::new(), pause: Duration::ZERO });
@@ -151,12 +151,12 @@ impl Maker {
             words.extend(timed.into_iter().map(|w| Timed { start: w.start + shift, ..w }));
             samples.extend(sound);
             if k + 1 < parts.len() {
-                samples.resize(samples.len() + (c.gap() * RATE as f32) as usize, 0.0);
+                samples.resize(samples.len() + (c.gap() * gap_scale(speed) * RATE as f32) as usize, 0.0);
             }
         }
         let end = from + 1;
         let paragraph_end = list.get(end).is_none_or(|n| n.block != s.block);
-        let pause = pause(&s.whole[s.from..s.to], paragraph_end);
+        let pause = pause(&s.whole[s.from..s.to], paragraph_end, speed);
         let marks = vec![samples.len() as f32 / RATE as f32];
         Ok(Chunk { from, end, speed, word: None, marks, samples, words, pause })
     }
@@ -346,17 +346,30 @@ fn dots(text: &str) -> bool {
 }
 
 /// The silence after a call, by how its text ends. Placeholder values until the user has listened.
-fn pause(text: &str, paragraph_end: bool) -> Duration {
+fn pause(text: &str, paragraph_end: bool, speed: f32) -> Duration {
     let mark = text.trim_end().trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']).chars().last();
+    // A short sentence (`Yes.`) is followed by less silence, a long one by more (user 2026-12-15, `research.md` N27: the model's own
+    // silence after a sentence grows with its length, 540 ms after one word, 750 ms after 30 words).
+    let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
     let whole: usize = match mark {
         Some('!') if !paragraph_end => 450,
-        Some('.' | '?' | '\u{2026}') if !paragraph_end => 520,
+        Some('.' | '?' | '\u{2026}') if !paragraph_end => match words {
+            1..=4 => 380,
+            25.. => 620,
+            _ => 520,
+        },
         _ if paragraph_end => 800,
         // A comma or a dash, or a long sentence cut in the middle (`cut`): the breath of a comma.
         _ => 330,
     };
-    // The sound has silence at both ends already.
-    Duration::from_millis(whole.saturating_sub(LEAD + TAIL) as u64)
+    // The sound has silence at both ends already; only what is added to it follows the speed.
+    Duration::from_secs_f32(whole.saturating_sub(LEAD + TAIL) as f32 / 1000.0 * gap_scale(speed))
+}
+
+/// How the silence added between clauses and sentences follows the speed: the model's own silences are 680 ms at the end of a
+/// sentence at speed 0.8, 540 at 1.0 and 440 at 1.25 (`research.md` N27), so 1 / speed, within 0.6 - 1.6.
+fn gap_scale(speed: f32) -> f32 {
+    (1.0 / speed.max(0.1)).clamp(0.6, 1.6)
 }
 
 /// The sound of one call and the model's token lengths in frames (empty when the model gives none).

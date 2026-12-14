@@ -20,8 +20,9 @@ pub const DURATIONS: &str = "/Clip_output_0";
 const FRAME: f32 = 0.025;
 const AHEAD: f32 = 3.0 * FRAME;
 
-/// Phonemes that one call may have: the clause and the clauses before it. The oldest of those goes first when there are more.
-const FULL: usize = 380;
+/// Phonemes that one call may have: the clause and the clauses before it. The oldest of those goes first when there are more. The
+/// most the model takes (user 2026-12-15: 380 had no reason).
+const FULL: usize = g2p::MOST;
 /// Silence that `trim` keeps before the first sound and after the last, in milliseconds.
 const LEAD: usize = 40;
 const TAIL: usize = 120;

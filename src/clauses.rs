@@ -45,9 +45,9 @@ impl Clause<'_> {
     pub fn spoken(&self) -> String {
         let (body, tail) = self.parts();
         if tail.contains(['?', '!']) || !tail.contains(mark) {
-            return listed(self.text());
+            return bracketed(&listed(self.text()));
         }
-        let mut out = listed(body);
+        let mut out = bracketed(&listed(body));
         out.push('.');
         out.extend(tail.chars().filter(|c| CLOSERS.contains(c)));
         out
@@ -78,14 +78,14 @@ impl Clause<'_> {
 impl<'a> Clause<'a> {
     /// The clause cut in two at a space near the middle, for a clause too long for one call (html `splitAt`, `research.md` N15). The
     /// cut is just after the white space, so each half has no white space at its ends. Preferred: after `, ; : ) ]`, a dash or a quote, if
-    /// that space is within a quarter of the length from the middle; else any space within 40 % of it; the nearest one wins. None when
-    /// there is no such space.
+    /// that space is within a quarter of the length from the middle; else any space within 40 % of it; else the nearest space at any
+    /// distance (R14, user 2026-12-15; the html has none): the nearest one wins. None when the clause has no inner space.
     pub fn halves(&self) -> Option<(Clause<'a>, Clause<'a>)> {
         let chars: Vec<(usize, char)> = self.text().char_indices().collect();
         let n = chars.len();
         let mid = n as f32 / 2.0;
         // (byte of the space, byte after it, distance from the middle in chars)
-        let (mut strong, mut weak): (Option<(usize, usize, f32)>, Option<(usize, usize, f32)>) = (None, None);
+        let (mut strong, mut weak, mut any): (Option<(usize, usize, f32)>, Option<(usize, usize, f32)>, Option<(usize, usize, f32)>) = (None, None, None);
         let mut i = 1;
         while i < n {
             if !chars[i].1.is_whitespace() || chars[i - 1].1.is_whitespace() {
@@ -107,9 +107,12 @@ impl<'a> Clause<'a> {
             if d < n as f32 * 0.4 && weak.is_none_or(|w| d < w.2) {
                 weak = Some(found);
             }
+            if any.is_none_or(|a| d < a.2) {
+                any = Some(found);
+            }
             i = k;
         }
-        let (stop, next, _) = strong.or(weak)?;
+        let (stop, next, _) = strong.or(weak).or(any)?;
         let first = Clause { to: self.from + stop, ..*self };
         let second = Clause { from: self.from + next, ..*self };
         Some((first, second))
@@ -156,6 +159,38 @@ fn listed(text: &str) -> String {
             out.push(',');
         }
     }
+    out
+}
+
+/// The text with a comma before and after a bracketed aside, `He sat (the cat) down.` as `He sat, (the cat), down.`: a pair of
+/// brackets is said like a pair of commas (user 2026-12-15, Claude lean). Only the text for the model, as `listed`. Only a pair
+/// with two letters or more inside (not `[12]`, `(1)`), a comma only where a word comes before the open / after the close.
+fn bracketed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text;
+    while let Some(open) = rest.find(['(', '[']) {
+        let close = if rest[open..].starts_with('(') { ')' } else { ']' };
+        let inner = &rest[open + 1..];
+        let end = inner.find(['(', '[', ')', ']']).filter(|&e| inner[e..].starts_with(close) && inner[..e].chars().filter(|c| c.is_alphabetic()).count() >= 2);
+        let Some(end) = end else {
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
+        };
+        let head = &rest[..open];
+        let body = head.trim_end();
+        out.push_str(body);
+        if body.ends_with(char::is_alphanumeric) {
+            out.push(',');
+        }
+        out.push_str(&head[body.len()..]);
+        out.push_str(&rest[open..open + end + 2]);
+        rest = &rest[open + end + 2..];
+        if rest.starts_with(' ') && rest.trim_start().starts_with(char::is_alphanumeric) {
+            out.push(',');
+        }
+    }
+    out.push_str(rest);
     out
 }
 

@@ -97,6 +97,8 @@ struct Control {
     word_to: AtomicUsize,
     /// The sound being played has no word times: its sentence is marked instead.
     wordless: AtomicBool,
+    /// The reading came to the end of the book and paused there: Play does nothing then (user 2026-12-15). Previous or a click go on.
+    ended: AtomicBool,
 }
 
 /// A sentence the voice has begun. The view follows it (html `ttsScrollTo`). `far` and `jumped` are the view's own notes.
@@ -154,6 +156,9 @@ impl Voice {
     }
 
     pub fn toggle_pause(&self) {
+        if self.control.ended.load(Ordering::Relaxed) {
+            return;
+        }
         self.control.paused.fetch_xor(true, Ordering::Relaxed);
     }
 
@@ -378,6 +383,7 @@ fn perform(
     while !control.stop.load(Ordering::Relaxed) {
         let clicked = control.seek.lock().ok().and_then(|mut s| s.take());
         if let Some((block, byte)) = clicked {
+            control.ended.store(false, Ordering::Relaxed);
             silence();
             // Nothing is marked until the sound from the clicked word starts (html `ttsClick`).
             control.word_on.store(false, Ordering::Relaxed);
@@ -396,6 +402,7 @@ fn perform(
             // The end of the reading: the engine stays on, paused at the last sentence (user 2026-12-14). Play, Previous or a click
             // on a word goes on from there.
             control.paused.store(true, Ordering::Relaxed);
+            control.ended.store(true, Ordering::Relaxed);
             let last = list.len() - 1;
             (at, now) = (last, last);
             (chunk, next, asked, began) = (None, None, None, None);
@@ -419,6 +426,7 @@ fn perform(
         }
         let by = control.skip.swap(0, Ordering::Relaxed);
         if by != 0 {
+            control.ended.store(false, Ordering::Relaxed);
             silence();
             at = now.saturating_add_signed(by);
             now = at;

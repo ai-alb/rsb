@@ -41,13 +41,13 @@ impl Clause<'_> {
     }
 
     /// The text for the model. A clause that ends in `,` `;` `:` `…` or dots ends in a full stop, so that the model says it as the
-    /// end of a sentence and not as a part that goes on. `?` and `!` stay.
+    /// end of a sentence and not as a part that goes on. `?` and `!` stay. A run of numbers or single capitals gets commas (`listed`).
     pub fn spoken(&self) -> String {
         let (body, tail) = self.parts();
         if tail.contains(['?', '!']) || !tail.contains(mark) {
-            return self.text().to_owned();
+            return listed(self.text());
         }
-        let mut out = body.to_owned();
+        let mut out = listed(body);
         out.push('.');
         out.extend(tail.chars().filter(|c| CLOSERS.contains(c)));
         out
@@ -114,6 +114,49 @@ impl<'a> Clause<'a> {
         let second = Clause { from: self.from + next, ..*self };
         Some((first, second))
     }
+}
+
+/// What an item of a list with no marks is: a number (`341`, `$40,354`, `21st`) or a capital letter alone (`T`).
+#[derive(Clone, Copy, PartialEq)]
+enum ListItem {
+    Number,
+    Letter,
+}
+
+/// The kind of item the word is, None for any other word. `word` has no mark at its end.
+fn list_item(word: &str) -> Option<ListItem> {
+    let digits = word.trim_start_matches(['$', '\u{a3}', '\u{20ac}']);
+    let first = digits.chars().next()?;
+    if first.is_ascii_digit() && digits.ends_with(|c: char| c.is_ascii_alphanumeric()) && digits.chars().all(|c| c.is_ascii_alphanumeric() || c == ',' || c == '.') {
+        return Some(ListItem::Number);
+    }
+    (word.len() == 1 && first.is_ascii_uppercase()).then_some(ListItem::Letter)
+}
+
+/// The text with a comma after each item of a run of two or more numbers, or two or more capitals alone, that have no mark between
+/// them: `341 980 164` is said as `341, 980, 164`, `T Q L` as `T, Q, L`. Only the text for the model: the words of the text, the
+/// clauses and the highlight stay as they are. Without a mark the model says the run as one stream (R18, user 2026-12-15; the html
+/// does the same). Known miss: a number written in groups with spaces (`1 000 000`) is cut at the spaces.
+fn listed(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let last = words.len() - 1;
+    // The end of the clause may have marks: they do not count for the last word.
+    let kinds: Vec<Option<ListItem>> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| list_item(if i == last { w.trim_end_matches(|c: char| mark(c) || CLOSERS.contains(&c)) } else { *w }))
+        .collect();
+    let mut out = String::with_capacity(text.len() + words.len());
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(w);
+        if kinds[i].is_some() && i < last && kinds[i] == kinds[i + 1] {
+            out.push(',');
+        }
+    }
+    out
 }
 
 /// The text ends in a comma (closing quotes and white space after it do not count).

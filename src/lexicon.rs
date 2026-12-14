@@ -1,3 +1,4 @@
+//! Over 500 lines on purpose: one lookup path (html `Lexicon`, 833-1117) that stays together, split only with its callers.
 //! The sound of one word: the port of the html's `Lexicon` (misaki-en, html 833-1117). British only: the two dictionaries
 //! (`gb_gold.json`, `gb_silver.json`), words made from them with `-s`, `-ed`, `-ing`, special words (the, to, in, a, I, ...) and numbers.
 //! The sound `None` means the dictionaries do not know the word.
@@ -415,6 +416,8 @@ impl Lexicon {
         } else {
             return None;
         };
+        // A word that is not in the tagger's list has tag `XX`; one that ends in `ed` is a verb form (`lived` is `lˈɪvd`, not `lˈIvd`; R17).
+        let tag = if tag == Some("XX") { Some("VBD") } else { tag };
         Self::add_ed(self.lookup(stem, tag, stress, ctx)?)
     }
 
@@ -436,6 +439,7 @@ impl Lexicon {
         } else {
             return None;
         };
+        let tag = if tag == Some("XX") { Some("VBG") } else { tag };
         Self::add_ing(self.lookup(&stem, tag, stress, ctx)?)
     }
 

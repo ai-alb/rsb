@@ -9,7 +9,7 @@ use crate::numbers;
 use crate::phonemize::Phonemizer;
 
 /// Phoneme ids of one call, without the two pads: the model's own limit (512 ids with pads, 511 fails).
-const MOST: usize = 510;
+pub const MOST: usize = 510;
 
 /// The parts of JSON that the voice files use.
 pub enum Json {

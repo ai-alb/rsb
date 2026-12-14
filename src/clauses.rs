@@ -75,6 +75,47 @@ impl Clause<'_> {
     }
 }
 
+impl<'a> Clause<'a> {
+    /// The clause cut in two at a space near the middle, for a clause too long for one call (html `splitAt`, `research.md` N15). The
+    /// cut is just after the white space, so each half has no white space at its ends. Preferred: after `, ; : ) ]`, a dash or a quote, if
+    /// that space is within a quarter of the length from the middle; else any space within 40 % of it; the nearest one wins. None when
+    /// there is no such space.
+    pub fn halves(&self) -> Option<(Clause<'a>, Clause<'a>)> {
+        let chars: Vec<(usize, char)> = self.text().char_indices().collect();
+        let n = chars.len();
+        let mid = n as f32 / 2.0;
+        // (byte of the space, byte after it, distance from the middle in chars)
+        let (mut strong, mut weak): (Option<(usize, usize, f32)>, Option<(usize, usize, f32)>) = (None, None);
+        let mut i = 1;
+        while i < n {
+            if !chars[i].1.is_whitespace() || chars[i - 1].1.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            let mut k = i;
+            while k < n && chars[k].1.is_whitespace() {
+                k += 1;
+            }
+            if k >= n {
+                break;
+            }
+            let d = (k as f32 - mid).abs();
+            let found = (chars[i].0, chars[k].0, d);
+            if "\u{2014}\u{2013},;:)]\"\u{201D}\u{2019}".contains(chars[i - 1].1) && d < n as f32 * 0.25 && strong.is_none_or(|s| d < s.2) {
+                strong = Some(found);
+            }
+            if d < n as f32 * 0.4 && weak.is_none_or(|w| d < w.2) {
+                weak = Some(found);
+            }
+            i = k;
+        }
+        let (stop, next, _) = strong.or(weak)?;
+        let first = Clause { to: self.from + stop, ..*self };
+        let second = Clause { from: self.from + next, ..*self };
+        Some((first, second))
+    }
+}
+
 /// The text ends in a comma (closing quotes and white space after it do not count).
 fn ends_in_comma(text: &str) -> bool {
     let body = text.trim_end_matches(|c: char| c.is_whitespace() || mark(c) || CLOSERS.contains(&c));

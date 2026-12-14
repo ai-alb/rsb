@@ -160,6 +160,18 @@ impl Maker {
         Ok(Chunk { from, end, speed, word: None, marks, samples, words, pause })
     }
 
+    /// The sound of a clause that is too long for one call: its two halves, each made by `speak` again (a half may split once more),
+    /// the sounds joined as they are. `trim` leaves `LEAD` and `TAIL` of quiet at each edge, so the join is a gap like a short comma
+    /// (html `fitPieces`, `joinPieces`; `research.md` N15, N18). A `target` in the second half skips the first.
+    fn speak_halves<'a>(&mut self, (first, second): (Clause<'a>, Clause<'a>), target: usize, speed: f32) -> Result<(Vec<f32>, Vec<Timed>), String> {
+        let (mut samples, mut timed) = if target < second.from { self.speak(&[], &first, target.min(first.to), speed)? } else { (Vec::new(), Vec::new()) };
+        let (sound, words) = self.speak(&[], &second, target.max(second.from), speed)?;
+        let shift = samples.len() as f32 / RATE as f32;
+        timed.extend(words.into_iter().map(|w| Timed { start: w.start + shift, ..w }));
+        samples.extend(sound);
+        Ok((samples, timed))
+    }
+
     /// The sound and word times of clause `c` from byte `target` on. `before`: the clauses before it that are said in the same call, so
     /// that it does not start flat; their sound is cut away where it is quiet. When there is no quiet place (or no word times to find
     /// the clause by), the clause is made alone. A `target` inside the clause (a click) cuts at that word.
@@ -187,6 +199,12 @@ impl Maker {
             }
             lo += 1;
         };
+        if sounds.len() > g2p::MOST {
+            // Only a clause alone can be this long (with context it is at most `FULL`): `pack` would cut its end away (R13).
+            if let Some(halves) = c.halves() {
+                return self.speak_halves(halves, target, speed);
+            }
+        }
         let before = &before[lo..];
         let parts: Vec<Sentence> = before
             .iter()

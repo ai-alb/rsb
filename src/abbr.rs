@@ -111,6 +111,10 @@ fn swap(chunk: &str, prev: Option<&str>, next: Option<&str>) -> Option<String> {
     let end = rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len());
     let (word, tail) = rest.split_at(end);
     // One full stop, then only closing marks: not `...`, not `U.S.`.
+    // A capital letter alone with no mark at all (`F`, a line of its own): the same, two full stops.
+    if tail.is_empty() && next.is_none() && word.len() == 1 && word.chars().all(|c| c.is_ascii_uppercase()) {
+        return Some(format!("{chunk}.."));
+    }
     let marks = tail.strip_prefix('.')?;
     if word.is_empty() || !marks.chars().all(|c| SHUT.contains(&c)) {
         return None;

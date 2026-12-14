@@ -1,3 +1,4 @@
+//! Over 500 lines on purpose: the reading thread and its control stay together.
 //! Read aloud: the text from the top of the screen through Paradee, all files from the voice folder. The bar buttons and the
 //! dialog that steer it are `bar.rs` and `readbox.rs`.
 

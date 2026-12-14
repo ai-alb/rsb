@@ -355,7 +355,7 @@ impl Lexicon {
     }
 
     /// The sound with `s` after it (html `_s`; British).
-    fn add_s(stem: String) -> Option<String> {
+    pub fn add_s(stem: String) -> Option<String> {
         let c = stem.chars().last()?;
         Some(if "ptkfθ".contains(c) {
             stem + "s"

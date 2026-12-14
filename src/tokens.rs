@@ -355,7 +355,10 @@ pub fn subtokenize(word: &str) -> Vec<String> {
     while i < n {
         let ch = c[i];
         let run = |from: usize, ok: &dyn Fn(char) -> bool| (from..n).take_while(|k| ok(c[*k])).count();
-        let end = if i == 0 && apostrophe(ch) {
+        let end = if crate::pron::mark(ch).is_some() {
+            // The mark of a `/phonemes/` rule (`pron.rs`).
+            i + 1
+        } else if i == 0 && apostrophe(ch) {
             // `^['‘’]+`
             i + run(0, &apostrophe)
         } else if ch.is_uppercase() && c.get(i + 1).is_some_and(|x| x.is_uppercase()) && c.get(i + 2).is_some_and(|x| x.is_lowercase()) {

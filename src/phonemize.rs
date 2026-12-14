@@ -39,7 +39,7 @@ fn mark_sound(tag: &str) -> Option<&'static str> {
 }
 
 /// Tokens that came from one word, cut again into parts and joined with the ones that touch (html `retokenize`).
-fn retokenize(tokens: Vec<Token>) -> Vec<Item> {
+fn retokenize(tokens: Vec<Token>, own: &[String]) -> Vec<Item> {
     let mut words: Vec<Item> = Vec::new();
     let mut currency: Option<char> = None;
     let total = tokens.len();
@@ -63,6 +63,10 @@ fn retokenize(tokens: Vec<Token>) -> Vec<Item> {
         let texts: Vec<String> = tks.iter().map(|t| t.text.clone()).collect();
         let count = tks.len();
         for (j, mut tk) in tks.drain(..).enumerate() {
+            // The mark of a `/phonemes/` rule (`pron.rs`): its sound is given.
+            if let Some(ps) = own_sound(&tk.text, own) {
+                tk.phonemes = Some(ps.to_owned());
+            }
             if tk.alias.is_some() || tk.phonemes.is_some() {
                 // already resolved
             } else if tk.tag == "$" && matches!(tk.text.as_str(), "$" | "£" | "€") {
@@ -115,6 +119,16 @@ fn retokenize(tokens: Vec<Token>) -> Vec<Item> {
             other => other,
         })
         .collect()
+}
+
+/// The sound that `text` stands for when it is the mark of a rule.
+fn own_sound<'a>(text: &str, own: &'a [String]) -> Option<&'a str> {
+    let mut chars = text.chars();
+    let n = crate::pron::mark(chars.next()?)?;
+    if chars.next().is_some() {
+        return None;
+    }
+    own.get(n).map(String::as_str)
 }
 
 /// Tokens of one word as one token (html `mergeTokens`). `unk`: the sound of a part that has none yet; with it the sounds of the
@@ -318,11 +332,11 @@ impl Phonemizer {
     }
 
     /// One sentence as phonemes, with a space where the text has one (html `MisakiEnglish.phonemize`). `names`: the model for the
-    /// words no dictionary has; without it they stay silent.
-    pub fn phonemize(&self, text: &str, mut names: Option<&mut Names>) -> String {
+    /// words no dictionary has; without it they stay silent. `own`: the sounds of the marks in `text` (`pron.rs`).
+    pub fn phonemize(&self, text: &str, own: &[String], mut names: Option<&mut Names>) -> String {
         let text = plain_letters(text);
         let shout = loud(&text);
-        let mut items = retokenize(self.tag(text.trim_start(), shout));
+        let mut items = retokenize(self.tag(text.trim_start(), shout), own);
         let mut ctx = Ctx { future_vowel: None, future_to: false, shout, after_article: false, after_caps: false };
         for at in (0..items.len()).rev() {
             let article = after_article(&items, at);
@@ -417,7 +431,7 @@ impl Phonemizer {
             let mut said: Vec<String> = Vec::new();
             for part in digit_runs(core) {
                 if part.starts_with(|c: char| c.is_ascii_digit()) {
-                    said.push(self.phonemize(part, None));
+                    said.push(self.phonemize(part, &[], None));
                 } else {
                     let part = part.trim_matches(|c: char| "-.,/:'".contains(c));
                     if part.chars().any(char::is_alphanumeric) {

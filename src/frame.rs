@@ -1,3 +1,4 @@
+//! Over 500 lines on purpose: one repaint, its keys, panels and view in order stay together.
 //! The frame: keys, panels, the book view and the bar, once per repaint.
 
 use std::time::{Duration, Instant};

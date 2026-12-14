@@ -1,11 +1,27 @@
 //! Read aloud: the pronunciation list (`design.md` D3, P3 P4 P8). A rule is `word = said`, one per line, in the database under
 //! `pron_global` (all books) and `pron_book:<path>` (one book, wins over the global one). The word is swapped for what is said
 //! before the voice phonemizes the text. Whole words, any case, longest rule first, also with `s` or `'s` after the word.
+//! `word = /phonemes/` gives the sound itself: a mark stands for the word up to the phonemizer (`phonemize.rs`), which puts the
+//! sound there, so the sentence round it is read as before.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
 
 use crate::db::Db;
+use crate::lexicon::Lexicon;
+
+/// The marks of the `/phonemes/` rules: Deseret capitals. Books do not use them, and to the steps before the sounds
+/// (`abbr.rs`, `years.rs`, the tokenizer) each is a word of one capital letter.
+const MARK: u32 = 0x10400;
+const MARKS: usize = 40;
+
+/// What `'d`, `'ll`, ... add to the sound of a `/phonemes/` rule: the tokenizer would keep them and the mark as one word.
+const CLITICS: [(&str, &str); 5] = [("d", "d"), ("ll", "\u{259}l"), ("m", "m"), ("re", "\u{259}"), ("ve", "v")];
+
+/// The number of the sound that the mark `c` stands for.
+pub fn mark(c: char) -> Option<usize> {
+    (c as u32).checked_sub(MARK).map(|n| n as usize).filter(|n| *n < MARKS)
+}
 
 /// The database key of the list for all books.
 pub const GLOBAL: &str = "pron_global";
@@ -15,11 +31,13 @@ pub fn book_key(path: &str) -> String {
     format!("pron_book:{path}")
 }
 
-/// One rule: the word in lower case (one space between the words of a rule of several words) and what is said instead.
+/// One rule: the word in lower case (one space between the words of a rule of several words) and what is said instead:
+/// a respelling, or with `sounds` the phonemes.
 #[derive(Clone)]
 pub struct Rule {
     word: Vec<char>,
     said: String,
+    sounds: bool,
 }
 
 /// The rules of the reading that runs. `set` replaces them when a reading starts; `apply` reads them on the reading thread.
@@ -48,7 +66,7 @@ pub fn parse(text: &str) -> Vec<(String, String)> {
 }
 
 /// The rules for a reading of `book`: the global list, then the list of the book (its rule wins for the same word), longest word
-/// first. A rule with `/phonemes/` on the right is not applied yet (`design.md` D3, next slice).
+/// first. A right side that starts with `/` and is not `/phonemes/` is left out.
 pub fn load(db: Option<&Db>, book: Option<&str>) -> Vec<Rule> {
     let read = |key: &str| db.and_then(|d| d.setting(key).ok().flatten()).unwrap_or_default();
     let mut lists = vec![read(GLOBAL)];
@@ -61,7 +79,17 @@ pub fn load(db: Option<&Db>, book: Option<&str>) -> Vec<Rule> {
             by_word.insert(word.to_lowercase(), said);
         }
     }
-    let mut rules: Vec<Rule> = by_word.into_iter().filter(|(_, said)| !said.starts_with('/')).map(|(word, said)| Rule { word: word.chars().collect(), said }).collect();
+    let mut rules: Vec<Rule> = by_word
+        .into_iter()
+        .filter_map(|(word, said)| {
+            let word = word.chars().collect();
+            if !said.starts_with('/') {
+                return Some(Rule { word, said, sounds: false });
+            }
+            let inner = said.strip_prefix('/')?.strip_suffix('/')?.trim();
+            (!inner.is_empty()).then(|| Rule { word, said: inner.to_owned(), sounds: true })
+        })
+        .collect();
     rules.sort_by(|a, b| b.word.len().cmp(&a.word.len()).then_with(|| a.word.cmp(&b.word)));
     rules
 }
@@ -98,27 +126,58 @@ fn match_at(chars: &[char], at: usize, word: &[char]) -> Option<(usize, String)>
     edge(i + tail).then(|| (i + tail, chars[i..i + tail].iter().collect()))
 }
 
-/// The text with each word of a rule swapped for what the rule says. One pass over the text, so what a rule says is never matched
-/// by another rule.
-pub fn apply(text: &str) -> String {
-    let Ok(rules) = RULES.read() else { return text.to_owned() };
-    if rules.is_empty() {
-        return text.to_owned();
+/// `'d`, `'ll`, `'m`, `'re`, `'ve` at `at`: where it ends and what it sounds like.
+fn clitic(chars: &[char], at: usize) -> Option<(usize, &'static str)> {
+    if !matches!(chars.get(at), Some('\'' | '\u{2019}')) {
+        return None;
     }
+    let rest: String = chars[at + 1..].iter().take_while(|c| c.is_alphanumeric()).collect();
+    CLITICS.iter().find(|c| rest.eq_ignore_ascii_case(c.0)).map(|c| (at + 1 + c.0.len(), c.1))
+}
+
+/// The text with each word of a rule swapped for what the rule says, and the sounds that the marks in it stand for. One pass
+/// over the text, so what a rule says is never matched by another rule. `known`: the voice has this phoneme; a `/phonemes/`
+/// rule with another one is not used.
+pub fn apply(text: &str, known: impl Fn(char) -> bool) -> (String, Vec<String>) {
+    let mut sounds: Vec<String> = Vec::new();
+    let Ok(rules) = RULES.read() else { return (text.to_owned(), sounds) };
+    if rules.is_empty() {
+        return (text.to_owned(), sounds);
+    }
+    let usable: Vec<&Rule> = rules.iter().filter(|r| !r.sounds || r.said.chars().all(|c| c == ' ' || known(c))).collect();
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() + 16);
     let mut i = 0;
     while i < chars.len() {
         if i == 0 || !chars[i - 1].is_alphanumeric() {
-            if let Some((end, tail, rule)) = rules.iter().find_map(|r| match_at(&chars, i, &r.word).map(|(end, tail)| (end, tail, r))) {
-                out.push_str(&rule.said);
-                out.push_str(&tail);
-                i = end;
-                continue;
+            if let Some((mut end, tail, rule)) = usable.iter().find_map(|r| match_at(&chars, i, &r.word).map(|(end, tail)| (end, tail, *r))) {
+                if !rule.sounds {
+                    out.push_str(&rule.said);
+                    out.push_str(&tail);
+                    i = end;
+                    continue;
+                }
+                let mut sound = rule.said.clone();
+                if !tail.is_empty() {
+                    sound = Lexicon::add_s(sound).unwrap_or_else(|| rule.said.clone());
+                } else if let Some((after, more)) = clitic(&chars, end) {
+                    sound.push_str(more);
+                    end = after;
+                }
+                let n = sounds.iter().position(|s| *s == sound).unwrap_or_else(|| {
+                    sounds.push(sound);
+                    sounds.len() - 1
+                });
+                // Past the last mark (40 different sounds in one text) the word stays as it is.
+                if let Some(c) = u32::try_from(n).ok().filter(|_| n < MARKS).and_then(|n| char::from_u32(MARK + n)) {
+                    out.push(c);
+                    i = end;
+                    continue;
+                }
             }
         }
         out.push(chars[i]);
         i += 1;
     }
-    out
+    (out, sounds)
 }

@@ -1,21 +1,22 @@
 //! Right-click menu on selected text: `Copy` and `Define` (user 2026-12-13: "copy right click still not done"). Not in the html, which
-//! has the browser's own menu. egui ends a selection on any press, so `define.rs` takes the right press out of the input and asks for
-//! the selected text in the same frame. This menu opens one frame later with that text.
+//! has the browser's own menu; it looks like the html's drop-down list (`::picker(select)`, lines 296-298), each row with its key.
+//! egui ends a selection on any press, so `define.rs` takes the right press out of the input and asks for the selected text in the
+//! same frame. This menu opens one frame later with that text.
 
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32, Stroke, StrokeKind};
 
+use crate::keys;
 use crate::theme::{Colors, ZOOM};
 use crate::widgets;
 
-/// Width of the buttons.
-const WIDTH: f32 = 150.0 * ZOOM;
-/// Height of one button, about: only to keep the menu inside the window.
-const ROW: f32 = 34.0 * ZOOM;
-const PAD: f32 = 6.0 * ZOOM;
-const GAP: f32 = 4.0 * ZOOM;
+/// Width of the rows.
+const WIDTH: f32 = 170.0 * ZOOM;
+/// Height of one row, about: only to keep the menu inside the window.
+const ROW: f32 = 33.0 * ZOOM;
+const PAD: f32 = 4.0 * ZOOM;
 const TEXT: f32 = 14.0 * ZOOM;
-const RADIUS: f32 = 6.0 * ZOOM;
-const BORDER: f32 = 2.0;
+const HINT: f32 = 12.0 * ZOOM;
+const BORDER: f32 = 1.0;
 const MARGIN: f32 = 8.0;
 
 /// What the user picked.
@@ -41,7 +42,7 @@ impl Menu {
         let (at, text) = self.open.clone()?;
         let screen = ctx.content_rect();
         let outer = WIDTH + 2.0 * (PAD.round() + BORDER);
-        let height = 2.0 * ROW + GAP + 2.0 * (PAD.round() + BORDER);
+        let height = 2.0 * ROW + 2.0 * (PAD.round() + BORDER);
         let x = at.x.min(screen.right() - outer - MARGIN).max(screen.left() + MARGIN);
         let y = at.y.min(screen.bottom() - height - MARGIN).max(screen.top() + MARGIN);
         let frame = egui::Frame::new()
@@ -49,15 +50,15 @@ impl Menu {
             .stroke(Stroke::new(BORDER, colors.border))
             .corner_radius(10.0 * ZOOM)
             .inner_margin(egui::Margin::same(PAD.round() as i8))
-            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) });
+            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(119) });
         let mut pick = None;
         let area = egui::Area::new(egui::Id::unique("copy menu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(x, y)).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = GAP;
-                for (label, what) in [("Copy", Pick::Copy), ("Define", Pick::Define)] {
-                    let pad = egui::vec2(10.0 * ZOOM, 6.0 * ZOOM);
-                    if widgets::button(ui, label, widgets::font(TEXT), pad, RADIUS, Some(WIDTH), colors.bg, colors.border, colors.fg).clicked() {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let define = keys::text(keys::get(keys::Action::Define));
+                for (label, key, what) in [("Copy", "Ctrl + C", Pick::Copy), ("Define", define.as_str(), Pick::Define)] {
+                    if row(ui, label, key, colors).clicked() {
                         pick = Some(what);
                     }
                 }
@@ -74,4 +75,23 @@ impl Menu {
         }
         None
     }
+}
+
+/// One row (html `option`): no border, a soft fill under the pointer; the key that does the same, dim, on the right.
+fn row(ui: &mut egui::Ui, label: &str, key: &str, colors: &Colors) -> egui::Response {
+    let pad = egui::vec2(10.0 * ZOOM, 7.0 * ZOOM);
+    let name = widgets::text(ui, label, widgets::font(TEXT), WIDTH - 2.0 * pad.x, 1);
+    let hint = widgets::text(ui, key, widgets::font(HINT), WIDTH - 3.0 * pad.x - name.size().x, 1);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(WIDTH, name.size().y + 2.0 * pad.y), egui::Sense::click());
+    let ink = if response.hovered() {
+        ui.painter().rect(rect, 6.0 * ZOOM, colors.fg.gamma_multiply(0.14), Stroke::NONE, StrokeKind::Inside);
+        colors.icon_hot
+    } else {
+        colors.icon
+    };
+    let at = egui::pos2(rect.left() + pad.x, rect.center().y - name.size().y / 2.0);
+    ui.painter().galley(at, name, ink);
+    let at = egui::pos2(rect.right() - pad.x - hint.size().x, rect.center().y - hint.size().y / 2.0);
+    ui.painter().galley(at, hint, colors.icon.gamma_multiply(0.55));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

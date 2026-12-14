@@ -397,7 +397,7 @@ fn trim(wave: &[f32]) -> (&[f32], usize) {
 /// Where silence goes: in the middle of the model's own stop at each run of marks (`.` `,` `;` `:` `!` `?` `…` a dash), found by the
 /// phonemes, so that no word is cut. A run with `…` or two full stops gets `ELLIPSIS`, else the longest of its marks. The run at the end of the call
 /// is left to the pause after the call. Token `j` of the sounds is token `j + 1` of the call (the pad comes first) and sounds from
-/// `at[j + 1]` to `at[j + 2]`. The silence goes at the quietest moment of that token (`quietest`).
+/// `at[j + 1]` to `at[j + 2]`. The silence goes at the quietest moment of that token and the spaces beside it (`quietest`).
 fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32, samples: &[f32]) -> Vec<(f32, f32)> {
     let mark = |c: char| matches!(c, ',' | ';' | ':' | '.' | '!' | '?' | '\u{2026}' | '\u{2014}' | '\u{2013}');
     let mut out = Vec::new();
@@ -416,7 +416,12 @@ fn stops(sounds: &[(char, i64)], at: &[f32], offset: f32, seconds: f32, samples:
             let run = &sounds[j..=end];
             let dots = run.iter().filter(|s| s.0 == '.').count();
             let length = if dots >= 2 || run.iter().any(|s| s.0 == '\u{2026}') { ELLIPSIS } else { run.iter().map(|s| gap(s.0)).fold(0.0, f32::max) };
-            if let (Some(&from), Some(&to)) = (at.get(j + 1), at.get(end + 2)) {
+            let space = |k: usize| sounds.get(k).is_some_and(|s| s.0 == ' ');
+            // A space beside the run belongs to its stop: the model gives a mark one frame, and a lone `…` (`then … silence`) has no
+            // quiet moment of its own, the space next to it has.
+            let lo = if j > 0 && space(j - 1) { j } else { j + 1 };
+            let hi = if space(end + 1) { end + 3 } else { end + 2 };
+            if let (Some(&from), Some(&to)) = (at.get(lo), at.get(hi)) {
                 if length > 0.0 {
                     // `starts` took `AHEAD` off for the highlight: the silence needs the true places, else it lands in the word before.
                     let (from, to) = (((from + AHEAD) - offset).clamp(0.0, seconds), ((to + AHEAD) - offset).clamp(0.0, seconds));

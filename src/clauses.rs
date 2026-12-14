@@ -9,6 +9,9 @@ const CONTEXT: usize = 2;
 const AFTER_DOTS: f32 = 0.35;
 const AFTER_COMMA: f32 = 0.05;
 const AFTER_OTHER: f32 = 0.2;
+/// A clause that ends in a comma is joined to the next one while the two together have at most this many words (`Yes, she said.`):
+/// each in a call of its own, `Yes,` was said as a sentence of its own and `she said.` started flat (user 2026-12-14).
+const JOIN_WORDS: usize = 8;
 /// A closing quote or bracket after a mark stays with the clause.
 const CLOSERS: [char; 6] = ['"', '\'', ')', ']', '\u{201D}', '\u{2019}'];
 
@@ -72,6 +75,12 @@ impl Clause<'_> {
     }
 }
 
+/// The text ends in a comma (closing quotes and white space after it do not count).
+fn ends_in_comma(text: &str) -> bool {
+    let body = text.trim_end_matches(|c: char| c.is_whitespace() || mark(c) || CLOSERS.contains(&c));
+    text[body.len()..].chars().rev().find(|&c| mark(c)) == Some(',')
+}
+
 /// The clauses of the sentence `from..to` of a block: cut after a run of marks (and closing quotes) before a space, but not after an
 /// abbreviation. A part without a letter (`…` alone) goes with the clause before it, or the one after it. Never empty.
 pub fn split<'a>(block: usize, whole: &'a str, from: usize, to: usize) -> Vec<Clause<'a>> {
@@ -101,7 +110,18 @@ pub fn split<'a>(block: usize, whole: &'a str, from: usize, to: usize) -> Vec<Cl
     if found.is_empty() {
         found.push((0, text.len()));
     }
-    found.into_iter().map(|(a, b)| Clause { block, whole, from: from + a, to: from + b }).collect()
+    let mut joined: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in found {
+        if let Some(last) = joined.last_mut() {
+            let before = &text[last.0..last.1];
+            if ends_in_comma(before) && before.split_whitespace().count() + text[a..b].split_whitespace().count() <= JOIN_WORDS {
+                last.1 = b;
+                continue;
+            }
+        }
+        joined.push((a, b));
+    }
+    joined.into_iter().map(|(a, b)| Clause { block, whole, from: from + a, to: from + b }).collect()
 }
 
 /// The clauses that go in the call of clause `k` of sentence `at`: the (up to) `CONTEXT` clauses before it in its block, oldest first.

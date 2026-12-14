@@ -115,6 +115,11 @@ fn swap(chunk: &str, prev: Option<&str>, next: Option<&str>) -> Option<String> {
     if word.is_empty() || !marks.chars().all(|c| SHUT.contains(&c)) {
         return None;
     }
+    // A capital letter alone that ends the text (`F.`): the token keeps its full stop and the sentence has none, so the model got no
+    // end mark and said `F` with a tail (`AeFre`, user 2026-12-14). A second full stop gives it one, as for `etc.`.
+    if marks.is_empty() && next.is_none() && word.len() == 1 && word.chars().all(|c| c.is_ascii_uppercase()) {
+        return Some(format!("{chunk}."));
+    }
     let key = word.to_lowercase();
     let capital = |s: Option<&str>| s.and_then(first).is_some_and(char::is_uppercase);
     // A sentence ends here: a capital follows, or the text ends.

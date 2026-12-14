@@ -35,6 +35,7 @@ mod phonemize;
 mod pictures;
 mod prefs;
 mod pron;
+mod pronbox;
 mod recents;
 mod scroll;
 mod search;
@@ -157,6 +158,8 @@ struct App {
     voice: voice::Voice,
     /// The read aloud dialog.
     readbox: readbox::ReadBox,
+    /// The pronunciation list panel.
+    pronbox: pronbox::PronBox,
     /// The sentence the view has still to bring into place (read aloud).
     reading: Option<voice::Reading>,
     /// The sentence being read, and whether it was on screen last frame: the view follows only while it is.

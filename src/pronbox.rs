@@ -1,0 +1,304 @@
+//! The pronunciation list panel (`design.md` D3, row layout A): opened from the read aloud dialog. Not in the html, which has one
+//! text box in that dialog; the panel looks like its search panel (CSS 148-160), the tabs like the contents tabs (50-53). One row
+//! per rule, `word | spoken as | x`, for this book or for all books. A row with a fault is marked and not saved.
+
+use std::collections::HashSet;
+
+use eframe::egui::{self, Color32, Stroke, StrokeKind};
+
+use crate::db::Db;
+use crate::g2p::{self, Json};
+use crate::icons::Icons;
+use crate::theme::{self, Colors, ZOOM};
+use crate::{library, pron, widgets};
+
+/// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
+const WIDTH: f32 = 380.0 * ZOOM;
+const PAD: f32 = 12.0 * ZOOM;
+const TOP: f32 = 9.0 * ZOOM;
+const EDGE: f32 = 10.0;
+const GAP: f32 = 8.0 * ZOOM;
+const RADIUS: f32 = 6.0 * ZOOM;
+const TEXT: f32 = 14.0 * ZOOM;
+const SMALL: f32 = 12.0 * ZOOM;
+/// The close boxes (html `.bx`, 28 px).
+const CLOSE: f32 = 28.0 * ZOOM;
+
+#[derive(Default)]
+struct Row {
+    /// Stays with the row when others are removed: the text boxes keep their cursor.
+    id: u64,
+    word: String,
+    said: String,
+}
+
+#[derive(Default)]
+pub struct PronBox {
+    pub open: bool,
+    /// Where the panel was last drawn.
+    rect: Option<egui::Rect>,
+    /// The list for all books is shown, not the one of this book.
+    all: bool,
+    rows: Vec<Row>,
+    /// The database key of the list in `rows`; None: not read yet.
+    key: Option<String>,
+    filter: String,
+    /// `rows` differ from what is stored.
+    dirty: bool,
+    next: u64,
+    /// The new row whose word box takes the keyboard.
+    focus: Option<u64>,
+    /// The phonemes the voice has; None: its `config.json` could not be read, so none is refused.
+    known: Option<HashSet<char>>,
+}
+
+/// The phonemes of the voice in `folder`.
+fn phonemes(folder: &std::path::Path) -> Option<HashSet<char>> {
+    let text = std::fs::read_to_string(folder.join("config.json")).ok()?;
+    let Json::Obj(mut config) = g2p::read(&text) else { return None };
+    let Json::Obj(vocab) = config.remove("vocab")? else { return None };
+    Some(vocab.keys().filter_map(|k| k.chars().next()).collect())
+}
+
+/// Why a row with both sides filled cannot be saved.
+fn fault(word: &str, said: &str, known: Option<&HashSet<char>>) -> Option<String> {
+    if word.contains('=') || word.starts_with('#') {
+        return Some("A word cannot hold = or start with #.".to_owned());
+    }
+    if !said.starts_with('/') {
+        return None;
+    }
+    let Some(inner) = said.strip_prefix('/').and_then(|s| s.strip_suffix('/')).map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some("Phonemes go between two slashes.".to_owned());
+    };
+    let known = known?;
+    inner.chars().find(|c| *c != ' ' && !known.contains(c)).map(|c| format!("The voice has no sound \u{201C}{c}\u{201D}."))
+}
+
+/// The fault of each row. A word that an earlier row has is one too.
+fn faults(rows: &[Row], known: Option<&HashSet<char>>) -> Vec<Option<String>> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .map(|row| {
+            let word = row.word.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = row.said.trim();
+            if word.is_empty() || said.is_empty() {
+                return None;
+            }
+            let found = fault(&word, said, known);
+            if found.is_none() && !seen.insert(word.to_lowercase()) {
+                return Some("This word is already in the list.".to_owned());
+            }
+            found
+        })
+        .collect()
+}
+
+impl PronBox {
+    /// The pointer is on the panel: the wheel is its, not the book's.
+    pub fn hovered(&self, ctx: &egui::Context) -> bool {
+        self.open && self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
+    }
+
+    /// Opens the panel. `folder`: the voice folder. The list is read again.
+    pub fn open_panel(&mut self, folder: &std::path::Path) {
+        self.open = true;
+        self.known = phonemes(folder);
+        if !self.dirty {
+            self.key = None;
+        }
+    }
+
+    /// Writes the list if it changed: the rows with both sides filled and no fault. True when it was written.
+    pub fn save(&mut self, db: Option<&Db>) -> Result<bool, String> {
+        let (true, Some(db), Some(key)) = (self.dirty, db, self.key.as_deref()) else { return Ok(false) };
+        let faults = faults(&self.rows, self.known.as_ref());
+        let mut text = String::new();
+        for (row, fault) in self.rows.iter().zip(faults) {
+            let word = row.word.split_whitespace().collect::<Vec<_>>().join(" ");
+            let said = row.said.trim();
+            if fault.is_none() && !word.is_empty() && !said.is_empty() {
+                text.push_str(&format!("{word} = {said}\n"));
+            }
+        }
+        db.set_setting(key, &text).map_err(|e| format!("Cannot save the pronunciation list: {e}"))?;
+        self.dirty = false;
+        Ok(true)
+    }
+
+    /// Reads the list of `key` into the rows.
+    fn load(&mut self, db: Option<&Db>, key: String) -> Result<(), String> {
+        self.rows.clear();
+        self.filter.clear();
+        self.dirty = false;
+        self.focus = None;
+        let Some(db) = db else { return Ok(()) };
+        // Not read: the key stays unset, so that nothing is written over the stored list.
+        let text = db.setting(&key).map_err(|e| format!("Cannot read the pronunciation list: {e}"))?.unwrap_or_default();
+        for (word, said) in pron::parse(&text) {
+            self.next += 1;
+            self.rows.push(Row { id: self.next, word, said });
+        }
+        self.key = Some(key);
+        Ok(())
+    }
+
+    /// Shows the panel from `from` (lower edge of the bar) downwards, left of the read aloud dialog (`dialog`: its left edge) when
+    /// there is room. `book`: the path of the open book. True when the stored list changed.
+    pub fn show(&mut self, ctx: &egui::Context, from: f32, dialog: Option<f32>, db: Option<&Db>, book: Option<&str>, icons: &Icons, colors: &Colors) -> Result<bool, String> {
+        if !self.open {
+            self.rect = None;
+            return Ok(false);
+        }
+        let mut saved = false;
+        let want = match book {
+            Some(book) if !self.all => pron::book_key(book),
+            _ => pron::GLOBAL.to_owned(),
+        };
+        if self.key.as_deref() != Some(want.as_str()) {
+            saved |= self.save(db)?;
+            self.key = None;
+            self.load(db, want)?;
+        }
+        let screen = ctx.content_rect();
+        let width = WIDTH.min(screen.width() - 2.0 * EDGE).max(200.0);
+        let right = dialog.map(|left| left - GAP).filter(|r| r - width >= screen.left() + EDGE).unwrap_or(screen.right() - EDGE);
+        let at = egui::pos2(right - width, from + TOP);
+        let pad = PAD.round();
+        let frame = egui::Frame::new()
+            .fill(colors.ui)
+            .stroke(Stroke::new(1.0, colors.border))
+            .corner_radius(10.0 * ZOOM)
+            .inner_margin(egui::Margin::same(pad as i8))
+            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(119) });
+        let room = (screen.bottom() - EDGE - at.y - 2.0 * (pad + 1.0)).max(160.0);
+        let inner = width - 2.0 * (pad + 1.0);
+        let faults = faults(&self.rows, self.known.as_ref());
+        let count = self.rows.iter().filter(|r| !r.word.trim().is_empty() && !r.said.trim().is_empty()).count();
+        let (mut close, mut add, mut remove, mut typing, mut tab) = (false, false, None, false, self.all);
+        let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.set_width(inner);
+                ui.set_max_height(room);
+                ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+                // Title and the close box.
+                let (head, _) = ui.allocate_exact_size(egui::vec2(inner, CLOSE), egui::Sense::hover());
+                let title = widgets::text(ui, "Pronunciation", widgets::bold(13.0 * ZOOM), inner - CLOSE, 1);
+                ui.painter().galley(egui::pos2(head.left(), head.center().y - title.size().y / 2.0), title, colors.fg.gamma_multiply(0.85));
+                let cross = egui::Rect::from_min_size(egui::pos2(head.right() - CLOSE, head.top()), egui::Vec2::splat(CLOSE));
+                if widgets::close(ui, cross, egui::Id::unique("pronunciation close"), icons, colors.border, colors).clicked() {
+                    close = true;
+                }
+                // Which list.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0 * ZOOM;
+                    let half = (inner - 4.0 * ZOOM) / 2.0;
+                    for (name, all) in [("This book", false), ("All books", true)] {
+                        let chosen = self.all == all;
+                        let (fill, edge) = if chosen { (colors.bg, colors.mark) } else { (Color32::TRANSPARENT, colors.border) };
+                        let pad = egui::vec2(8.0 * ZOOM, 4.0 * ZOOM);
+                        if widgets::button(ui, name, widgets::font(SMALL), pad, RADIUS, Some(half), fill, edge, colors.fg).clicked() {
+                            tab = all;
+                        }
+                    }
+                });
+                typing |= field(ui, egui::Id::unique("pronunciation filter"), &mut self.filter, "Filter\u{2026}", inner, colors.fg, colors).has_focus();
+                let line = format!("{count} {}", if count == 1 { "rule" } else { "rules" });
+                library::put(ui, &line, widgets::font(SMALL), inner, 1, colors.fg.gamma_multiply(0.7));
+                // The rows. The height left for them: the rows above and the button and hint below take about 230.
+                let list = (room - 230.0 * ZOOM).max(80.0);
+                let filter = self.filter.trim().to_lowercase();
+                egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
+                    // Room for the scroll bar is kept, so that the close box is never under it.
+                    let box_width = ((inner - CLOSE - 2.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
+                    for (i, row) in self.rows.iter_mut().enumerate() {
+                        let new = self.focus == Some(row.id);
+                        let shown = filter.is_empty() || new || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
+                        if !shown {
+                            continue;
+                        }
+                        let fault = faults.get(i).and_then(Option::as_ref);
+                        ui.horizontal(|ui| {
+                            let word = field(ui, egui::Id::unique(("pronunciation word", row.id)), &mut row.word, "word", box_width, colors.fg, colors);
+                            // A respelling is grey (the voice guesses its sound), phonemes are not; a fault is red.
+                            let ink = if fault.is_some() {
+                                theme::RED
+                            } else if row.said.trim_start().starts_with('/') {
+                                colors.icon
+                            } else {
+                                colors.fg.gamma_multiply(0.75)
+                            };
+                            let said = field(ui, egui::Id::unique(("pronunciation said", row.id)), &mut row.said, "spoken as", box_width, ink, colors);
+                            if new {
+                                word.request_focus();
+                                word.scroll_to_me(None);
+                                self.focus = None;
+                            }
+                            typing |= word.has_focus() || said.has_focus() || new;
+                            self.dirty |= word.changed() || said.changed();
+                            let (cross, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
+                            if widgets::close(ui, cross, egui::Id::unique(("pronunciation remove", row.id)), icons, colors.border, colors).clicked() {
+                                remove = Some(row.id);
+                            }
+                        });
+                        if let Some(fault) = fault {
+                            library::put(ui, fault, widgets::font(11.0 * ZOOM), inner, 2, theme::RED);
+                        }
+                    }
+                });
+                let pad = egui::vec2(10.0 * ZOOM, 5.0 * ZOOM);
+                if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
+                    add = true;
+                }
+                let hint = "A word or several, then how to say it: spelled as it sounds, or phonemes as /\u{2026}/.";
+                library::put(ui, hint, widgets::font(11.0 * ZOOM), inner, 3, colors.fg.gamma_multiply(0.7));
+            });
+        });
+        self.rect = Some(area.response.rect);
+        if let Some(id) = remove {
+            self.rows.retain(|r| r.id != id);
+            self.dirty = true;
+        }
+        if add && self.key.is_some() {
+            self.next += 1;
+            self.rows.push(Row { id: self.next, ..Row::default() });
+            self.focus = Some(self.next);
+            self.filter.clear();
+            typing = true;
+            ctx.request_repaint();
+        }
+        // Written once no box has the keyboard, and at once when the list or the panel is left.
+        if !typing || close || tab != self.all {
+            saved |= self.save(db)?;
+        }
+        if tab != self.all {
+            self.all = tab;
+            ctx.request_repaint();
+        }
+        if close {
+            self.open = false;
+        }
+        Ok(saved)
+    }
+}
+
+/// A text box as the search box (html `#sq`): book background, 1 px border, accent under the pointer and while typed in.
+fn field(ui: &mut egui::Ui, id: egui::Id, text: &mut String, hint: &str, width: f32, ink: Color32, colors: &Colors) -> egui::Response {
+    let frame = egui::Frame::new().fill(colors.bg).stroke(Stroke::new(1.0, colors.border)).corner_radius(RADIUS).inner_margin(egui::Margin::symmetric(8, 5));
+    let boxed = frame.show(ui, |ui| {
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(widgets::font(TEXT))
+            .text_color(ink)
+            .hint_text(hint)
+            .desired_width((width - 18.0).max(10.0))
+            .show(ui)
+    });
+    let edit = boxed.inner.response;
+    if boxed.response.hovered() || edit.has_focus() {
+        ui.painter().rect_stroke(boxed.response.rect, RADIUS, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+    }
+    edit
+}

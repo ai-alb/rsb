@@ -11,6 +11,7 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.save();
         self.save_settings();
+        self.save_pron();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -191,8 +192,14 @@ impl eframe::App for App {
             match self.readbox.show(ui.ctx(), top_bar.bottom, self.display.open, icons, &colors, &mut self.voice) {
                 Some(readbox::Request::Folder) => self.choose_voice_folder(),
                 Some(readbox::Request::DefaultFolder) => self.set_voice_folder(None),
+                Some(readbox::Request::Pronunciation) => self.pronbox.open_panel(&self.voice.folder()),
                 None => {}
             }
+        }
+        // The pronunciation list, beside the dialog.
+        if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
+            let changed = self.pronbox.show(ui.ctx(), top_bar.bottom, self.readbox.left(), self.db.as_ref(), self.path.as_deref(), icons, &colors);
+            self.pron_changed(changed);
         }
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {
@@ -257,7 +264,7 @@ impl eframe::App for App {
             if room != 0.0 {
                 moved = Some(self.glide.shift(room));
             }
-            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.readbox.hovered(ui.ctx()) || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
+            if let Some(offset) = self.glide.step(ui.ctx(), top_bar.theme_hover || self.readbox.hovered(ui.ctx()) || self.pronbox.hovered(ui.ctx()) || self.note.holds_wheel(ui.ctx()) || self.sidebar.hovered(ui.ctx()) || self.search.hovered(ui.ctx()) || self.display.hovered(ui.ctx()) || self.prefs.hovered(ui.ctx()) || (self.show_recents && self.recents.hovered(ui.ctx()))).or(moved) {
                 area = area.vertical_scroll_offset(offset);
             }
             // Read aloud: the sentence to find on screen, and a frame that moves the view for a restore is left alone.

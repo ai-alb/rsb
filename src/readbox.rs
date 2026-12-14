@@ -1,7 +1,7 @@
 //! The read aloud dialog (html `#vp`: markup 381-395, CSS 83-129, 168-175, 198, 238-245): voice, voice folder, speed, volume.
 //! Top right under the bar. It stays open until its cross is pressed: no press outside, no Esc, no other panel closes it
 //! (html 2746). Rows as the html `7h` rule makes them: 10 px above and below, a `--sep` line between. The Pronunciation row
-//! comes with its own slice.
+//! is a button: the list has a panel of its own (`pronbox.rs`, user 2026-12-15).
 
 use std::time::Instant;
 
@@ -30,6 +30,8 @@ pub enum Request {
     Folder,
     /// Back to the default voice folder.
     DefaultFolder,
+    /// Open the pronunciation list.
+    Pronunciation,
 }
 
 #[derive(Default)]
@@ -43,6 +45,11 @@ impl ReadBox {
     /// The pointer is on the dialog: the wheel is its, not the book's.
     pub fn hovered(&self, ctx: &egui::Context) -> bool {
         self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
+    }
+
+    /// The left edge of the dialog while it is open.
+    pub fn left(&self) -> Option<f32> {
+        self.rect.filter(|_| self.open).map(|r| r.left())
     }
 
     /// Shows the dialog from `from` (lower edge of the bar) downwards. `beside`: the display settings are open too.
@@ -152,6 +159,13 @@ impl ReadBox {
                     let n = display::alt_wheel_list(ui, marks.response.rect);
                     highlight = (highlight as i32 - n).clamp(0, voice::HIGHLIGHTS.len() as i32 - 1) as usize;
                     display::split(ui, colors, true);
+                    ui.label(egui::RichText::new("Pronunciation").font(widgets::bold(TEXT)));
+                    ui.add_space(NAME_GAP);
+                    let pad = egui::vec2(10.0, 5.0) * ZOOM;
+                    if widgets::button(ui, "Word list\u{2026}", widgets::font(TEXT), pad, RADIUS, Some(wide), colors.bg, colors.border, colors.fg).clicked() {
+                        request = Some(Request::Pronunciation);
+                    }
+                    display::split(ui, colors, true);
                     // The last row (html `#wh2`): 12 px, 70 %.
                     let tip = "Tip: Alt + scroll over Voice, Speed or Volume changes them. This pane stays open until you press \u{d7}.";
                     library::put(ui, tip, small, wide, 5, muted);
@@ -171,8 +185,25 @@ impl ReadBox {
 }
 
 impl App {
+    /// Writes what was typed in the pronunciation list panel.
+    pub fn save_pron(&mut self) {
+        if let Err(e) = self.pronbox.save(self.db.as_ref()) {
+            self.message = Some((e, Instant::now()));
+        }
+    }
+
+    /// The panel changed the stored list: the voice takes the new rules for what it makes from now on.
+    pub fn pron_changed(&mut self, changed: Result<bool, String>) {
+        match changed {
+            Ok(true) => self.load_pron(),
+            Ok(false) => {}
+            Err(e) => self.message = Some((e, Instant::now())),
+        }
+    }
+
     /// The pronunciation rules of the global list and of this book go to the voice (`pron.rs`).
-    fn load_pron(&self) {
+    fn load_pron(&mut self) {
+        self.save_pron();
         crate::pron::set(crate::pron::load(self.db.as_ref(), self.path.as_deref()));
     }
 

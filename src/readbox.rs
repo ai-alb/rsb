@@ -197,11 +197,21 @@ impl App {
         self.voice.give_way();
         self.load_pron();
         let found = self.book.as_ref().and_then(|book| block.and_then(|n| book.blocks.get(n)).map(|b| crate::blank::spoken(book, b)));
-        let text = crate::pron::sample(found.as_deref().unwrap_or_default(), word.trim());
+        let word = word.trim();
+        let text = crate::pron::sample(found.as_deref().unwrap_or_default(), word);
+        // Only the word is said (user 2026-12-15): the sentence stops after it and the sound starts at it. The words before it are the
+        // context the model needs (a word alone is flat), and the click start cuts their sound away. Text after it would not help.
+        let (text, from) = match crate::pron::place(&text, word) {
+            Some((from, to)) => {
+                let more = text[to..].chars().any(char::is_alphanumeric);
+                (if more { format!("{}.", &text[..to]) } else { text }, Some(from))
+            }
+            None => (text, None),
+        };
         self.preview.chosen = self.voice.chosen.clone();
         self.preview.pick = self.voice.pick;
         self.preview.book = self.path.clone();
-        self.preview.start(ctx, vec![(0, text)], 0, None);
+        self.preview.start(ctx, vec![(0, text)], 0, from);
     }
 
     /// Once a frame: the sample ends with its sentence, its panel or its book.

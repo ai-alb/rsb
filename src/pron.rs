@@ -181,6 +181,20 @@ pub fn sample(block: &str, word: &str) -> String {
         .map_or_else(|| format!("The word is {word}."), str::to_owned)
 }
 
+/// Where `word` first is in `text`, as bytes: the way a rule matches it (whole word, any case, an `s` or `'s` after it goes with it).
+/// The play button of a row says only this part (`readbox.rs` `say`).
+pub fn place(text: &str, word: &str) -> Option<(usize, usize)> {
+    let word: Vec<char> = key(word).chars().collect();
+    if word.is_empty() {
+        return None;
+    }
+    let (chars, at): (Vec<char>, Vec<usize>) = text.char_indices().map(|(i, c)| (c, i)).unzip();
+    (0..chars.len()).filter(|&i| i == 0 || !chars[i - 1].is_alphanumeric()).find_map(|i| {
+        let (end, _) = match_at(&chars, i, &word)?;
+        Some((at[i], at.get(end).copied().unwrap_or(text.len())))
+    })
+}
+
 /// The word for a new rule from selected text: without the marks round it and a closing `'s` (a rule covers it). None:
 /// nothing is left, or more than six words.
 pub fn picked(selection: &str) -> Option<String> {

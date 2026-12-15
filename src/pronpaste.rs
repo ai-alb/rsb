@@ -47,6 +47,11 @@ fn voice_letters(said: &str) -> String {
     format!("/{out}/")
 }
 
+/// The answer for a word says `?`: the LLM could not tell. The word is not added and not marked as checked.
+pub fn unsure(said: &str) -> bool {
+    said.trim().trim_matches('/').trim() == "?"
+}
+
 fn is_end(line: &str) -> bool {
     line.trim_end_matches('.').eq_ignore_ascii_case("end")
 }

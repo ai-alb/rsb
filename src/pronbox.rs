@@ -212,9 +212,13 @@ impl PronBox {
         }
         let answered: HashSet<String> = lines.iter().map(|(word, _)| pronscan::name(word)).collect();
         let mut have: HashSet<String> = self.rows.iter().map(|r| pronscan::name(&r.word)).collect();
-        let (mut added, mut there, mut refused) = (Vec::new(), 0usize, 0usize);
+        let (mut added, mut there, mut refused, mut unsure) = (Vec::new(), 0usize, 0usize, 0usize);
         let mut first: Option<String> = None;
         for (word, said) in lines {
+            if pronpaste::unsure(&said) {
+                unsure += 1;
+                continue;
+            }
             let key = pronscan::name(&word);
             if have.contains(&key) {
                 there += 1;
@@ -247,6 +251,9 @@ impl PronBox {
         }
         if refused > 0 {
             note.push_str(&format!(", refused {refused}"));
+        }
+        if unsure > 0 {
+            note.push_str(&format!(", {unsure} unsure (asked again later)"));
         }
         note.push('.');
         if let Some(first) = first {

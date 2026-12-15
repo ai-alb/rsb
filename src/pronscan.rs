@@ -227,7 +227,8 @@ comes in the book, the sounds the voice uses now (its guess) and a sentence from
 Decide how each word is really said (British English; a name as its owner says it, as near as the symbols allow) and compare \
 it with the guess.\n\n\
 ANSWER\n\
-- Answer only for the words whose guess is wrong. Leave out the right ones, and the ones you cannot tell.\n\
+- Answer for the words whose guess is wrong. Leave out the words whose guess is right.\n\
+- A word you cannot tell: write a question mark in place of the sounds (Word = ?). Never make up sounds.\n\
 - One line per word, all in one code block, nothing else:\n\
 Word = /sounds/\n\
 - Write the word exactly as listed. Write the sounds with the symbols below only: never eɪ aɪ əʊ aʊ ɔɪ, never plain g, r or e.\n\

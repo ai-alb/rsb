@@ -1,4 +1,4 @@
-//! The settings window (user 2026-12-13): the shortcut editor and the library settings. The gear button in the book bar,
+//! The settings window: the shortcut editor and the library settings. The gear button in the book bar,
 //! the gear in the library and the Settings key open it, under the gear. The look is Claude's pick (not in the html).
 
 use eframe::egui::{self, Color32, Stroke};

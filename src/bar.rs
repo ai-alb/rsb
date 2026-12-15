@@ -14,7 +14,7 @@ pub const HEIGHT: f32 = 56.0;
 const PERCENT_WIDTH: f32 = 9.0 * 13.0 * theme::ZOOM;
 const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
 const GAP: f32 = 4.0 * theme::ZOOM;
-/// The title face (Palatino) sits high in its line: the title is drawn this far lower to look centred with the icons (user screenshot 2026-12-15, about 5 px).
+/// The title face (Palatino) sits high in its line: the title is drawn this far lower to look centred with the icons (about 5 px).
 const TITLE_DROP: f32 = 4.0 * theme::ZOOM;
 /// Left margin of the search button (html `#bq`), after the hairline that splits the groups.
 const SEARCH_MARGIN: f32 = 8.0 * theme::ZOOM;
@@ -189,7 +189,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             // Read aloud (html `#bp #bst #bv`): a hairline and 8 px before the first button as before Search (CSS 269-270). The Play icon
             // shows what a press does; Stop is dim until the voice reads (CSS 165).
             ui.add_space(SEARCH_MARGIN);
-            // Previous sentence first (user 2026-12-13, not in html): dim like Stop until the voice reads.
+            // Previous sentence first (not in html): dim like Stop until the voice reads.
             let first = if state.reading {
                 let back = icons::button(ui, &icons.prev, &tip("Previous sentence", Action::PrevSentence), false, None, colors);
                 if back.clicked() {
@@ -244,7 +244,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                     out.press = Some(Press::Recents);
                 }
             }
-            // Right of the recent books: the settings window (user 2026-12-13).
+            // Right of the recent books: the settings window.
             let gear = icons::button(ui, &icons.gear, &tip("Settings", Action::Settings), state.settings_open, None, colors);
             out.settings = Some(gear.rect);
             if gear.clicked() {

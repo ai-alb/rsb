@@ -1,4 +1,4 @@
-//! Keyboard shortcuts (user 2026-12-13): every action has one key, or a modifier and a key (`Ctrl+T`). The user
+//! Keyboard shortcuts: every action has one key, or a modifier and a key (`Ctrl+T`). The user
 //! changes them in the settings window (`prefs.rs`); they are kept in the database (`settings.rs`).
 //! Fixed: `Esc` (it leaves the key editor and closes panels).
 

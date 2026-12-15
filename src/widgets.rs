@@ -36,7 +36,7 @@ pub fn button(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec
     button_hot(ui, label, font, pad, radius, width, fill, edge, ink, theme::ACCENT)
 }
 
-/// A button that deletes or resets something: red under the pointer (user 2026-12-13).
+/// A button that deletes or resets something: red under the pointer.
 #[allow(clippy::too_many_arguments)]
 pub fn danger(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec2, radius: f32, width: Option<f32>, fill: Color32, edge: Color32, ink: Color32) -> egui::Response {
     button_hot(ui, label, font, pad, radius, width, fill, edge, ink, theme::RED)

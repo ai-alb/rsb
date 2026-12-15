@@ -195,7 +195,7 @@ impl PronBox {
                 if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
                     add = true;
                 }
-                // The LLM buttons (layout A, user 2026-12-15): copy the words to check, paste the answer, take the last one out.
+                // The LLM buttons (layout A): copy the words to check, paste the answer, take the last one out.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     // The third button has the longest name.
@@ -218,7 +218,7 @@ impl PronBox {
                         faded(ui, undo_label, widgets::font(TEXT), pad, long, colors);
                     }
                 });
-                // The file buttons, on a row of their own (user 2026-12-15).
+                // The file buttons, on a row of their own.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     let half = (inner - GAP) / 2.0;

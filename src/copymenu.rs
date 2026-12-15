@@ -1,4 +1,4 @@
-//! Right-click menu on selected text: `Copy`, `Define` and `LLM copy` (user 2026-12-13: "copy right click still not done"). Not in the html, which
+//! Right-click menu on selected text: `Copy`, `Define` and `LLM copy`. Not in the html, which
 //! has the browser's own menu; it looks like the html's drop-down list (`::picker(select)`, lines 296-298), each row with its key.
 //! egui ends a selection on any press, so `define.rs` takes the right press out of the input and asks for the selected text in the
 //! same frame. This menu opens one frame later with that text.

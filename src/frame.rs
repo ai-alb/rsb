@@ -85,7 +85,7 @@ impl eframe::App for App {
                 }
             }
         }
-        // Ctrl+C: the clipboard gets the selection without the note marks (user 2026-12-15). `define` took the copy out of the output.
+        // Ctrl+C: the clipboard gets the selection without the note marks. `define` took the copy out of the output.
         if let Some(text) = define::copied(ui.ctx()) {
             let text = self.clean_selection(&text);
             ui.ctx().copy_text(text);
@@ -262,7 +262,7 @@ impl eframe::App for App {
                 self.readbox.open = false;
             }
         }
-        // A press outside the search closes it; its own button toggles it (user 2026-12-13, html has none).
+        // A press outside the search closes it; its own button toggles it (html has none).
         if self.search.open {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
             if at.is_some_and(|p| !self.search.contains(p) && !top_bar.search.is_some_and(|r| r.contains(p))) {

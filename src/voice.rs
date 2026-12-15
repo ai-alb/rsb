@@ -32,13 +32,13 @@ pub struct Choice {
     pub name: &'static str,
 }
 
-/// `bf_isabella` only (user 2026-12-13: `af_heart` dropped).
+/// `bf_isabella` only (`af_heart` dropped).
 pub const VOICES: [Choice; 1] = [Choice { id: 1, name: "Isabella (UK English, female)" }];
 /// What the dialog lets the user set (html `#rsp`, `#rvl`).
 pub const SPEED: RangeInclusive<f32> = 0.5..=2.0;
 pub const VOLUME: RangeInclusive<f32> = 0.0..=100.0;
 /// Speed (the model's `speed` input) is read when a call is asked for (one ahead), volume when its sound starts. Defaults: speed 1.0,
-/// volume 10 % (html `DEF`, user 2026-12-13); the user's own values are kept in the database (`settings.rs`).
+/// volume 10 % (html `DEF`); the user's own values are kept in the database (`settings.rs`).
 static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static VOLUME_NOW: AtomicU32 = AtomicU32::new(10.0f32.to_bits());
 
@@ -98,7 +98,7 @@ struct Control {
     word_to: AtomicUsize,
     /// The sound being played has no word times: its sentence is marked instead.
     wordless: AtomicBool,
-    /// The reading came to the end of the book and paused there: Play does nothing then (user 2026-12-15). Previous or a click go on.
+    /// The reading came to the end of the book and paused there: Play does nothing then. Previous or a click go on.
     ended: AtomicBool,
 }
 
@@ -174,7 +174,7 @@ impl Voice {
     }
 
     /// The view is about to jump elsewhere (html `ttsYield`): reading pauses, or following it would pull the view back. The engine
-    /// stays on (user 2026-12-14): only the stop button or key, another book or an error ends it.
+    /// stays on: only the stop button or key, another book or an error ends it.
     pub fn give_way(&self) {
         if self.busy() {
             self.control.paused.store(true, Ordering::Relaxed);
@@ -405,7 +405,7 @@ fn perform(
             if list.is_empty() {
                 break;
             }
-            // The end of the reading: the engine stays on, paused at the last sentence (user 2026-12-14). Play, Previous or a click
+            // The end of the reading: the engine stays on, paused at the last sentence. Play, Previous or a click
             // on a word goes on from there.
             control.paused.store(true, Ordering::Relaxed);
             control.ended.store(true, Ordering::Relaxed);

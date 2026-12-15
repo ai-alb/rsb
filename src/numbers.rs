@@ -1,7 +1,7 @@
 //! Numbers and clock times as words, the way the html reads them (`getNumber`, `fixTimes`, `cardinal`, `ordinal`, `year`,
 //! `decimal`; misaki-en with num2words): `1984` is "nineteen eighty-four", `3rd` "third", `$5.50` "five dollars and fifty cents".
 //! The words are looked up like any other word (`g2p.rs`). British: `and` comes after `hundred` and before the last two digits
-//! (`one hundred and twenty`, `two thousand and five`), the usual way for a British voice (user 2026-12-15).
+//! (`one hundred and twenty`, `two thousand and five`), the usual way for a British voice.
 
 const ONES: [&str; 20] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",

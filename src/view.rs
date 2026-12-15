@@ -77,7 +77,7 @@ fn guess_height(book: &epub::Book, block: &epub::Block, measured: f32, body: f32
 /// `hold`: bring the `restore` block back that far above the top, not to the top.
 pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], galleys: &mut Galleys, textures: &mut Textures, body: f32, restore: Option<usize>, hold: Option<f32>, mark: Option<(usize, Range<usize>)>, read: Option<(usize, Range<usize>)>, lit: Option<(usize, Range<usize>)>, hits: &mut Hits) -> (usize, f32, Option<(f32, f32)>) {
     let colors = theme::now();
-    // The chapter divider is the border colour with some text colour in it (user 2026-12-13: a bit brighter than html `--bd`).
+    // The chapter divider is the border colour with some text colour in it (a bit brighter than html `--bd`).
     let (text_color, line_color, link_color) = (colors.text, theme::blend(colors.text, colors.line, 0.3), colors.link);
     let width = ui.available_width();
     let clip = ui.clip_rect();

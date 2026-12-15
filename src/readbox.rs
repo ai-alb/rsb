@@ -1,6 +1,6 @@
 //! The read aloud dialog (html `#vp`: markup 381-395, CSS 83-129, 168-175, 198, 238-245): voice, voice folder, speed, volume.
-//! Top right under the bar. It closes as the other panels do: a press outside, Esc, its own button or the search (user
-//! 2026-12-15; the html keeps it open until its cross). Rows as the html `7h` rule makes them: 10 px above and below, a
+//! Top right under the bar. It closes as the other panels do: a press outside, Esc, its own button or the search
+//! (the html keeps it open until its cross). Rows as the html `7h` rule makes them: 10 px above and below, a
 //! `--sep` line between. The pronunciation list has a bar button and a panel of its own (`pronbox.rs`).
 
 use std::time::Instant;
@@ -206,7 +206,7 @@ impl App {
         let found = self.book.as_ref().and_then(|book| block.and_then(|n| book.blocks.get(n)).map(|b| crate::blank::spoken(book, b)));
         let word = word.trim();
         let text = crate::pron::sample(found.as_deref().unwrap_or_default(), word);
-        // Only the word is said (user 2026-12-15): the sentence stops after it and the sound starts at it. The words before it are the
+        // Only the word is said: the sentence stops after it and the sound starts at it. The words before it are the
         // context the model needs (a word alone is flat), and the click start cuts their sound away. Text after it would not help.
         let (text, from) = match crate::pron::place(&text, word) {
             Some((from, to)) => {

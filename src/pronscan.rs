@@ -18,7 +18,7 @@ use crate::{blank, chunks, pron, voice, App};
 
 /// Words in one copy.
 const BATCH_SIZE: usize = 200;
-/// Words in a selection for the right-click `LLM copy`, at most (user 2026-12-15: 6).
+/// Words in a selection for the right-click `LLM copy`, at most (6).
 const MOST_WORDS: usize = 6;
 /// Characters of the example sentence, at most.
 const EXAMPLE: usize = 160;
@@ -52,7 +52,7 @@ fn store(db: &Db, key: &str, value: &str) -> Result<(), String> {
     db.set_setting(key, value).map_err(|e| format!("Cannot save the checked words: {e}"))
 }
 
-/// Forget the checked words and the last copy, so that the next copy asks about every word again (settings window, user 2026-12-15).
+/// Forget the checked words and the last copy, so that the next copy asks about every word again (settings window).
 pub fn clear_checked(db: &Db) -> Result<(), String> {
     store(db, CHECKED, "")?;
     store(db, BATCH, "")
@@ -221,7 +221,7 @@ fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
 }
 
 /// The rules of the prompt, after its first line (`HEADER`). The symbols are the ones the British dictionaries and the voice share
-/// (checked against `gb_gold.json`, `gb_silver.json` and the `config.json` vocab, 2026-12-15).
+/// (checked against `gb_gold.json`, `gb_silver.json` and the `config.json` vocab).
 const RULES: &str = "\
 A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly. Each has: how often it \
 comes in the book, the sounds the voice uses now (its guess) and a sentence from the book.\n\

@@ -21,7 +21,7 @@ const FRAME: f32 = 0.025;
 const AHEAD: f32 = 3.0 * FRAME;
 
 /// Phonemes that one call may have: the clause and the clauses before it. The oldest of those goes first when there are more. The
-/// most the model takes (user 2026-12-15: 380 had no reason).
+/// most the model takes (380 had no reason).
 const FULL: usize = g2p::MOST;
 /// Silence that `trim` keeps before the first sound and after the last, in milliseconds.
 const LEAD: usize = 40;
@@ -31,12 +31,12 @@ const CUT_LEAD: f32 = 0.03;
 /// The fade at the two cut edges, in milliseconds: a cut in the middle of a wave clicks.
 const FADE: usize = 5;
 /// Where the sound of the clauses before a clause is cut away: the middle of the last stretch of `QUIET_RUN` windows of 10 ms in the
-/// `LOOK` seconds before the clause whose rms is below `QUIET_RMS` (ear test `b5-clean.wav`, user 2026-12-14). None: no context.
+/// `LOOK` seconds before the clause whose rms is below `QUIET_RMS` (ear test `b5-clean.wav`). None: no context.
 const LOOK: f32 = 0.2;
 const QUIET_RMS: f32 = 0.01;
 const QUIET_RUN: usize = 4;
 /// Sound louder than this between the quiet place and the clause is the end of the clause before (the burst of a `t` after its silent
-/// closure: `What? Yes.` cut in the closure gave `tyes`, user 2026-12-14): no cut then, the clause is made alone.
+/// closure: `What? Yes.` cut in the closure gave `tyes`): no cut then, the clause is made alone.
 const QUIET_AFTER: f32 = 0.03;
 
 /// One sentence: its block, the text of the block and its bytes in that text.
@@ -388,7 +388,7 @@ fn dots(text: &str) -> bool {
 /// The silence after a call, by how its text ends. Placeholder values until the user has listened.
 fn pause(text: &str, paragraph_end: bool, speed: f32) -> Duration {
     let mark = text.trim_end().trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']).chars().last();
-    // A short sentence (`Yes.`) is followed by less silence, a long one by more (user 2026-12-15, `research.md` N27: the model's own
+    // A short sentence (`Yes.`) is followed by less silence, a long one by more (`research.md` N27: the model's own
     // silence after a sentence grows with its length, 540 ms after one word, 750 ms after 30 words).
     let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
     let whole: usize = match mark {

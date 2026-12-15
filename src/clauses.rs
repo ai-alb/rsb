@@ -5,12 +5,12 @@ use crate::chunks::{abbreviation, Sentence};
 
 /// Clauses before a clause that go in its call, so that it does not start flat.
 const CONTEXT: usize = 2;
-/// Silence after a clause in seconds, by the mark that ends it. Values of the ear test (`b5-clean.wav`, user 2026-12-14).
+/// Silence after a clause in seconds, by the mark that ends it. Values of the ear test (`b5-clean.wav`).
 const AFTER_DOTS: f32 = 0.35;
 const AFTER_COMMA: f32 = 0.05;
 const AFTER_OTHER: f32 = 0.2;
 /// A clause that ends in a comma is joined to the next one while the two together have at most this many words (`Yes, she said.`):
-/// each in a call of its own, `Yes,` was said as a sentence of its own and `she said.` started flat (user 2026-12-14).
+/// each in a call of its own, `Yes,` was said as a sentence of its own and `she said.` started flat.
 const JOIN_WORDS: usize = 8;
 /// A closing quote or bracket after a mark stays with the clause.
 const CLOSERS: [char; 6] = ['"', '\'', ')', ']', '\u{201D}', '\u{2019}'];
@@ -84,7 +84,7 @@ impl<'a> Clause<'a> {
     /// The clause cut in two at a space near the middle, for a clause too long for one call (html `splitAt`, `research.md` N15). The
     /// cut is just after the white space, so each half has no white space at its ends. Preferred: after `, ; : ) ]`, a dash or a quote, if
     /// that space is within a quarter of the length from the middle; else any space within 40 % of it; else the nearest space at any
-    /// distance (R14, user 2026-12-15; the html has none): the nearest one wins. No space at all: cut in the middle at a char. None for one char.
+    /// distance (R14; the html has none): the nearest one wins. No space at all: cut in the middle at a char. None for one char.
     pub fn halves(&self) -> Option<(Clause<'a>, Clause<'a>)> {
         let chars: Vec<(usize, char)> = self.text().char_indices().collect();
         let n = chars.len();
@@ -147,7 +147,7 @@ fn list_item(word: &str) -> Option<ListItem> {
 
 /// The text with a comma after each item of a run of two or more numbers, or two or more capitals alone, that have no mark between
 /// them: `341 980 164` is said as `341, 980, 164`, `T Q L` as `T, Q, L`. Only the text for the model: the words of the text, the
-/// clauses and the highlight stay as they are. Without a mark the model says the run as one stream (R18, user 2026-12-15; the html
+/// clauses and the highlight stay as they are. Without a mark the model says the run as one stream (R18; the html
 /// does the same). A number written in groups with spaces (`1 000 000`) is one item (`numbers::group_len`).
 fn listed(text: &str) -> String {
     let words: Vec<&str> = text.split(' ').collect();
@@ -180,7 +180,7 @@ fn listed(text: &str) -> String {
 }
 
 /// The text with a comma before and after a bracketed aside, `He sat (the cat) down.` as `He sat, (the cat), down.`: a pair of
-/// brackets is said like a pair of commas (user 2026-12-15, Claude lean). Only the text for the model, as `listed`. Only a pair
+/// brackets is said like a pair of commas (Claude lean). Only the text for the model, as `listed`. Only a pair
 /// with two letters or more inside (not `[12]`, `(1)`), a comma only where a word comes before the open / after the close.
 fn bracketed(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);

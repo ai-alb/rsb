@@ -67,7 +67,7 @@ use eframe::egui;
 
 /// Default text size of the old html (`DEF`); the other defaults are in `look.rs`.
 const BODY_SIZE: f32 = 28.0;
-/// Text size at the start (user 2026-12-13: html default 28 looked small). Zoom percent still counts from `BODY_SIZE`.
+/// Text size at the start (html default 28 looked small). Zoom percent still counts from `BODY_SIZE`.
 const START_SIZE: f32 = 34.0;
 /// Page zoom limits as body text size: 8 px = 29 %, 84 px = 300 %.
 const SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=84.0;

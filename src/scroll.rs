@@ -46,7 +46,7 @@ impl Glide {
         self.col_right = left + width;
     }
 
-    /// Notch size factor at screen position `x` (html `zoneMult`, user 2026-12-13): 1 left of the column's middle,
+    /// Notch size factor at screen position `x` (html `zoneMult`): 1 left of the column's middle,
     /// rising to `ZONE_MAX` at its right edge, and that in the margin right of it.
     fn zone(&self, x: f32) -> f32 {
         let span = self.col_right - self.col_mid;

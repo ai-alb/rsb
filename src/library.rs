@@ -1,5 +1,5 @@
 //! The library: the start page, also shown over the open book by its bar button. Covers from the top left, as a grid or a
-//! list, with a size slider and the settings gear; the key help and the buttons at the bottom (user 2026-12-13; differs
+//! list, with a size slider and the settings gear; the key help and the buttons at the bottom (differs
 //! from the html `#hello`).
 
 use std::ops::RangeInclusive;
@@ -26,7 +26,7 @@ const TITLE: f32 = 13.0 * theme::ZOOM;
 const DETAIL: f32 = 11.0 * theme::ZOOM;
 const UNDER: f32 = 8.0;
 const BETWEEN: f32 = 2.0;
-/// Bottom button width, side margin of the bottom part, space above it, and the space under the buttons (user 2026-12-13: 30 px).
+/// Bottom button width, side margin of the bottom part, space above it, and the space under the buttons (30 px).
 const BUTTON: f32 = 170.0 * theme::ZOOM;
 const SIDE: f32 = 8.0;
 const EDGE: f32 = 10.0;

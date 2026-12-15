@@ -1,7 +1,7 @@
 //! `LLM copy` of the pronunciation list (`design.md` D3, LLM words): the words of the book that the voice may get wrong, each
 //! with the voice's guess and one sentence, as a prompt for an LLM. Its answer comes back through `LLM paste`. A word is one to
-//! check when no dictionary has it. Words on a list, words checked before, cries (`kyaaaak`) and words written with capitals
-//! inside whose parts are all in a dictionary (`BlackBroZack`, said part by part) are left out.
+//! check when no dictionary has it. Words on a list, words checked before, cries (`kyaaaak`, `hehe`, `Tatatang`) and words made
+//! of known parts (`BlackBroZack`, `hometown`, `happier`: said part by part) are left out.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -285,12 +285,66 @@ fn collect(texts: &[(bool, String)]) -> HashMap<String, Seen> {
     all
 }
 
-/// The word is in a dictionary as the voice looks it up: whole, in each of its parts at the hyphens, or in each of its parts
-/// cut at the capitals inside it.
+/// A cry made of one syllable said again and again (`hahahaha`, `Tatatang`, `Dudududuk`): a unit of two or three letters three
+/// times or more at the start, then a short tail. Twice only for `hehe` (`h` unit, no tail) and `lolol` (`lo` unit, tail of one).
+fn echoed(word: &str) -> bool {
+    let c: Vec<char> = word.to_lowercase().chars().collect();
+    if !c.iter().all(|ch| ch.is_alphabetic()) {
+        return false;
+    }
+    (2..=3).any(|l| {
+        if c.len() < 2 * l {
+            return false;
+        }
+        let unit = &c[..l];
+        let times = c.chunks_exact(l).take_while(|chunk| chunk.iter().eq(unit.iter())).count();
+        let tail = c.len() - times * l;
+        tail <= l + 1 && (times >= 3 || (times == 2 && l == 2 && ((unit[0] == 'h' && tail == 0) || (unit[0] == 'l' && unit[1] == 'o'))))
+    })
+}
+
+/// A known word with `er`, `ier` or `ly` after it (`bigger`, `happier`, `nicely`): the voice has no rule for these endings.
+fn suffixed(phonemizer: &Phonemizer, word: &str) -> bool {
+    let w = word.to_lowercase();
+    let c: Vec<char> = w.chars().collect();
+    let n = c.len();
+    // The word without its last `k` letters (the endings are plain letters).
+    let cutb = |k: usize| &w[..w.len() - k];
+    let known = |s: &str| phonemizer.knows(s);
+    n > 4
+        && ((w.ends_with("ier") && known(&format!("{}y", cutb(3))))
+            || (w.ends_with("er") && (known(cutb(2)) || known(cutb(1)) || (n > 5 && c[n - 3] == c[n - 4] && "bdgklmnprstvz".contains(c[n - 3]) && known(cutb(3)))))
+            || (w.ends_with("ly") && known(cutb(2))))
+}
+
+/// `c` is one to `parts` known words one after the other, each of three letters or more (the way of wordninja: a split into the
+/// fewest known words). Looked up as the voice looks a word up.
+fn split_in(phonemizer: &Phonemizer, c: &[char], parts: usize) -> bool {
+    if c.len() < 3 {
+        return false;
+    }
+    if phonemizer.knows(&c.iter().collect::<String>()) {
+        return true;
+    }
+    parts > 1 && c.len() >= 6 && (3..=c.len() - 3).any(|end| phonemizer.knows(&c[..end].iter().collect::<String>()) && split_in(phonemizer, &c[end..], parts - 1))
+}
+
+/// Two or three known words written as one (`hometown`, `northwest`, `airstrikes`): the voice says it part by part.
+fn joined(phonemizer: &Phonemizer, word: &str) -> bool {
+    let c: Vec<char> = word.to_lowercase().chars().collect();
+    (6..=30).contains(&c.len()) && c.iter().all(|ch| ch.is_alphabetic()) && split_in(phonemizer, &c, 3)
+}
+
+/// The word is in a dictionary, or has a known ending (`suffixed`), or is made of known words (`joined`).
+fn known_part(phonemizer: &Phonemizer, part: &str) -> bool {
+    phonemizer.knows(part) || suffixed(phonemizer, part) || joined(phonemizer, part)
+}
+
+/// The word is in a dictionary as the voice looks it up, or each of its parts is: cut at the capitals inside it (`humps`), or at
+/// the hyphens, and each of those parts also cut at the capitals (`Korean-AmericanAlliance`).
 fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
-    phonemizer.knows(word)
-        || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
-        || humps(word).is_some_and(|parts| parts.iter().all(|p| phonemizer.knows(p)))
+    let whole = |w: &str| known_part(phonemizer, w) || humps(w).is_some_and(|parts| parts.iter().all(|p| known_part(phonemizer, p)));
+    whole(word) || (word.contains('-') && word.split('-').all(whole))
 }
 
 /// The rules of the prompt, after its first line (`HEADER`). The symbols are the ones the British dictionaries and the voice share
@@ -340,7 +394,7 @@ fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Resu
     let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
     let mut found: Vec<(String, String, usize, String)> = Vec::new();
     for (key, seen) in collect(texts) {
-        if skip.contains(&key) || stretched(&key) {
+        if skip.contains(&key) || stretched(&key) || echoed(&key) {
             continue;
         }
         let written = match (&seen.named, seen.lower > seen.capital) {

@@ -404,21 +404,29 @@ impl Lexicon {
         Self::add_s(self.lookup(&stem, tag, stress, ctx)?)
     }
 
-    /// A word with `ed`: `walked`, `liked` (html `stemEd`).
+    /// A word with `ed`: `walked`, `liked` (html `stemEd`). Also `dipped` (doubled consonant) and `verified` (`ied`): the html has
+    /// neither, so the sound of such a word came from the net before.
     fn stem_ed(&self, word: &str, tag: Option<&str>, stress: Option<f32>, ctx: Option<Ctx>) -> Option<String> {
         if len(word) < 4 || !word.ends_with('d') {
             return None;
         }
-        let stem = if !word.ends_with("dd") && self.is_known(cut(word, 1)) {
-            cut(word, 1)
-        } else if len(word) > 4 && word.ends_with("ed") && !word.ends_with("eed") && self.is_known(cut(word, 2)) {
-            cut(word, 2)
+        let c: Vec<char> = word.chars().collect();
+        let n = c.len();
+        let plain = n > 4 && word.ends_with("ed") && !word.ends_with("eed");
+        let stem: String = if !word.ends_with("dd") && self.is_known(cut(word, 1)) {
+            cut(word, 1).to_owned()
+        } else if plain && self.is_known(cut(word, 2)) {
+            cut(word, 2).to_owned()
+        } else if n > 4 && word.ends_with("ied") && self.is_known(&format!("{}y", cut(word, 3))) {
+            format!("{}y", cut(word, 3))
+        } else if plain && n > 5 && c[n - 3] == c[n - 4] && "bdgklmnprstvz".contains(c[n - 3]) && self.is_known(cut(word, 3)) {
+            cut(word, 3).to_owned()
         } else {
             return None;
         };
         // A word that is not in the tagger's list has tag `XX`; one that ends in `ed` is a verb form (`lived` is `lˈɪvd`, not `lˈIvd`; R17).
         let tag = if tag == Some("XX") { Some("VBD") } else { tag };
-        Self::add_ed(self.lookup(stem, tag, stress, ctx)?)
+        Self::add_ed(self.lookup(&stem, tag, stress, ctx)?)
     }
 
     /// A word with `ing`: `walking`, `making`, `running`, `picking` (html `stemIng`).

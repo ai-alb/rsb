@@ -29,6 +29,9 @@ const UNIT_SUFFIXES: &[&str] = &[
     "cal", "k", "bn", "mn", "x", "px",
 ];
 
+/// Words between two four-digit numbers that compare them: `1500 against 1450`, `1500 vs. 1450`.
+const VERSUS: &[&str] = &["against", "versus", "vs"];
+
 /// Words that open a sentence with a time: `In 2005 prices rose`.
 const INTRO: &[&str] = &["in", "since", "until", "by", "during", "from", "before", "after", "between"];
 /// A comma does not follow the year when one of these comes next: `From 2005 onwards`, `In 2005 alone`.
@@ -123,7 +126,126 @@ fn amount(c: &[char], start: usize, end: usize) -> bool {
     if after_word.as_deref() == Some("to") && range_amount(c, end) {
         return true;
     }
+    // `scored 1500 against 1450`, `1500 vs 1450 points`: the pair is read one way.
+    if let Some(v) = pair_verdict(c, start, end) {
+        return v;
+    }
     !is_year(n, word_before(c, start).as_deref(), after_word.as_deref())
+}
+
+/// The two numbers of `1500 vs 1450` are read the same way, so one word on either side decides for both: a unit after the second
+/// (`points`) = amounts; a year word before the first (`in`, a month) or an era after the second = years; an amount word up to three
+/// words before the first (`scored`, `won`, `paid`, `about`) = amounts. Nothing says: `None`, each number is read as alone (a year).
+/// `c[start..end]` is either number of the pair. Years beat the amount word (`in 2008 versus 2012`); a unit beats both.
+fn pair_verdict(c: &[char], start: usize, end: usize) -> Option<bool> {
+    let (a, b) = match pair_after(c, end) {
+        Some(b) => ((start, end), b),
+        None => (pair_before(c, start)?, (start, end)),
+    };
+    if pair_after(c, a.1) != Some(b) {
+        return None;
+    }
+    let after_b = word_after(c, b.1);
+    if after_b.as_deref().is_some_and(|w| UNITS.contains(&w)) {
+        return Some(true);
+    }
+    let before = word_before(c, a.0);
+    if after_b.as_deref().is_some_and(|w| ERAS.contains(&w)) || before.as_deref().is_some_and(|w| MONTHS.contains(&w) || BEFORE_YEAR.contains(&w)) {
+        return Some(false);
+    }
+    if words_before(c, a.0, 3).iter().any(|w| w == "won" || BEFORE_AMOUNT.contains(&w.as_str())) {
+        return Some(true);
+    }
+    None
+}
+
+/// `c[end..]` is a word of `VERSUS` (a full stop may follow), a space, then four digits on their own: the range of those digits.
+fn pair_after(c: &[char], end: usize) -> Option<(usize, usize)> {
+    let mut k = end;
+    while k < c.len() && c[k].is_whitespace() {
+        k += 1;
+    }
+    let from = k;
+    while k < c.len() && c[k].is_ascii_alphabetic() {
+        k += 1;
+    }
+    let word: String = c[from..k].iter().collect::<String>().to_lowercase();
+    if !VERSUS.contains(&word.as_str()) {
+        return None;
+    }
+    if c.get(k) == Some(&'.') {
+        k += 1;
+    }
+    let gap = k;
+    while k < c.len() && c[k].is_whitespace() {
+        k += 1;
+    }
+    if k == gap {
+        return None;
+    }
+    plain_four(c, k)
+}
+
+/// The four digits before a `VERSUS` word that ends just before `start`: the range of those digits.
+fn pair_before(c: &[char], start: usize) -> Option<(usize, usize)> {
+    let mut k = start;
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    if k == start {
+        return None;
+    }
+    if k > 0 && c[k - 1] == '.' {
+        k -= 1;
+    }
+    while k > 0 && c[k - 1].is_ascii_alphabetic() {
+        k -= 1;
+    }
+    while k > 0 && c[k - 1].is_whitespace() {
+        k -= 1;
+    }
+    if k < 4 {
+        return None;
+    }
+    let a = k - 4;
+    if a > 0 && joined_before(c[a - 1]) {
+        return None;
+    }
+    plain_four(c, a).filter(|r| r.1 == k)
+}
+
+/// Four digits at `from` (not a leading 0) that nothing is joined to: `1450`, not `1450m`, `1450:30`, `1450.5`, `1450-12`.
+fn plain_four(c: &[char], from: usize) -> Option<(usize, usize)> {
+    let end = from + 4;
+    if end > c.len() || c[from] == '0' || !c[from..end].iter().all(|x| x.is_ascii_digit()) {
+        return None;
+    }
+    match c.get(end).copied() {
+        Some(x) if x.is_alphanumeric() || matches!(x, ':' | '/' | '_' | '\'' | '\u{2019}' | '-' | '\u{2013}') => return None,
+        Some('.' | ',') if c.get(end + 1).is_some_and(|y| y.is_ascii_digit()) => return None,
+        _ => {}
+    }
+    Some((from, end))
+}
+
+/// Up to `n` words before `start`, nearest first, lower case. Stops at a mark or a number.
+fn words_before(c: &[char], start: usize, n: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut k = start;
+    while out.len() < n {
+        while k > 0 && c[k - 1].is_whitespace() {
+            k -= 1;
+        }
+        let end = k;
+        while k > 0 && c[k - 1].is_alphabetic() {
+            k -= 1;
+        }
+        if k == end {
+            break;
+        }
+        out.push(c[k..end].iter().collect::<String>().to_lowercase());
+    }
+    out
 }
 
 /// `to`, then four digits that a unit follows, come after `c[end..]` (which starts at the word `to`).

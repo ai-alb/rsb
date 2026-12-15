@@ -8,7 +8,7 @@
 //! `LLM` on a row copies a prompt for that word only. A row from `LLM paste` shows `new` until it is played or edited.
 //! Here: the panel's state, reading and writing the list. `merge.rs`: paste, import, export, undo. `draw.rs`: the drawing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui;
@@ -38,6 +38,8 @@ pub struct PronBox {
     /// The list for all books is shown, not the one of this book.
     all: bool,
     rows: Vec<Row>,
+    /// Height of each row as last drawn, with the space below it, by row id (`draw.rs`: rows far off screen are not drawn).
+    heights: HashMap<u64, f32>,
     /// The database key of the list in `rows`; None: not read yet.
     key: Option<String>,
     filter: String,
@@ -237,6 +239,7 @@ impl PronBox {
     /// Reads the list of `key` into the rows.
     fn load(&mut self, db: Option<&Db>, key: String) -> Result<(), String> {
         self.rows.clear();
+        self.heights.clear();
         self.filter.clear();
         self.dirty = false;
         self.focus = None;

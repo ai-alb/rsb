@@ -20,6 +20,8 @@ const TEXT: f32 = 14.0 * ZOOM;
 const SMALL: f32 = 12.0 * ZOOM;
 /// The close and play boxes (html `.bx`, 28 px).
 const CLOSE: f32 = 28.0 * ZOOM;
+/// A row this far above or below the list window is still drawn.
+const CULL: f32 = 120.0 * ZOOM;
 
 impl PronBox {
     /// Shows the panel from `from` (lower edge of the bar) downwards, at the right edge. `book`: the path of the open book.
@@ -121,11 +123,22 @@ impl PronBox {
                 egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
                     // Room for the scroll bar is kept, so that the close box is never under it.
                     let box_width = ((inner - 3.0 * CLOSE - 4.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
+                    // Rows far from the window are not drawn, their space is kept (R46): a list of hundreds of rows is not laid out each frame.
+                    let (view, spacing, focused) = (ui.clip_rect().expand(CULL), ui.spacing().item_spacing.y, ui.ctx().memory(|m| m.focused()));
                     for (i, row) in self.rows.iter_mut().enumerate() {
                         let new = self.focus.filter(|f| f.0 == row.id).map(|f| f.1);
                         let shown = filter.is_empty() || new.is_some() || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
                         if !shown {
                             continue;
+                        }
+                        let top = ui.cursor().top();
+                        if let Some(&height) = self.heights.get(&row.id) {
+                            // A row with the keyboard, or about to take it, is always drawn.
+                            let busy = new.is_some() || focused.is_some_and(|f| f == egui::Id::unique(("pronunciation word", row.id)) || f == egui::Id::unique(("pronunciation said", row.id)));
+                            if !busy && (top + height < view.top() || top > view.bottom()) {
+                                ui.allocate_space(egui::vec2(ui.available_width(), (height - spacing).max(0.0)));
+                                continue;
+                            }
                         }
                         let fault = faults.get(i).and_then(Option::as_ref);
                         ui.horizontal(|ui| {
@@ -189,6 +202,8 @@ impl PronBox {
                                 }
                             });
                         }
+                        // Its height with the space below it, as the cursor moved.
+                        self.heights.insert(row.id, ui.cursor().top() - top);
                     }
                 });
                 let pad = egui::vec2(10.0 * ZOOM, 5.0 * ZOOM);

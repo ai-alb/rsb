@@ -267,8 +267,18 @@ pub fn group_len(words: &[&str], i: usize) -> usize {
 }
 
 /// The text with each number written in groups with spaces joined by commas (`1 000 000` is `1,000,000`), so that it is said as one
-/// number.
+/// number. The gap may be a no-break, thin or narrow no-break space between digits (the other uses of those spaces are left alone).
 pub fn fix_groups(text: &str) -> String {
+    // SI style (BIPM, NIST) writes the group gap as a space, often a thin one; books may use a no-break or narrow no-break space.
+    let c: Vec<char> = text.chars().collect();
+    let text: String = c
+        .iter()
+        .enumerate()
+        .map(|(i, &ch)| {
+            let gap = matches!(ch, '\u{a0}' | '\u{2009}' | '\u{202f}') && i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+            if gap { ' ' } else { ch }
+        })
+        .collect();
     let words: Vec<&str> = text.split(' ').collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;

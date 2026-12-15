@@ -326,6 +326,14 @@ const STARTERS: &[&str] = &[
     "because", "although", "though", "however", "perhaps", "maybe", "today", "yesterday", "later", "yes", "will", "would", "can", "could",
 ];
 
+/// Words that name a kind of thing and take a capital letter as its name: `Room B.`, `Plan B.`, `Vitamin C.`. A lone capital after one
+/// of them is a label, not an initial, so its full stop can end the sentence (`Room B. Tom came in.`).
+const LABELS: &[&str] = &[
+    "room", "plan", "option", "chapter", "part", "section", "type", "vitamin", "hepatitis", "grade", "class", "group", "team", "exhibit", "appendix",
+    "level", "phase", "step", "act", "scene", "unit", "gate", "ward", "zone", "block", "wing", "building", "platform", "figure", "table", "item",
+    "case", "category", "tier", "annex", "stage", "route",
+];
+
 /// The text before a white space ends in an abbreviation, so the full stop is not a sentence end: a title (`Mr.`), or letters with
 /// full stops (`U.S.`, `e.g.`) when the next word starts in lower case (`the U.S. and the U.K. agreed`). Before a capital: initials in a
 /// row (`J. R. R. Tolkien`), and an initial or letters with full stops before a capital word that does not open sentences (`J. Smith`,
@@ -349,6 +357,10 @@ pub fn abbreviation(before: &str, after: &str) -> bool {
     }
     // A capital follows: `U.S.`, `e.g.` (letters with full stops), or one capital letter alone that is not `I`.
     let initial = parts.len() == 1 && body.chars().all(char::is_uppercase) && body != "I";
+    // `Room B. Tom`: after a word of `LABELS` the capital is a name of a thing, not an initial.
+    if initial && before[..from].split_whitespace().next_back().is_some_and(|w| LABELS.contains(&w.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase().as_str())) {
+        return false;
+    }
     if !next.is_uppercase() || !(parts.len() >= 2 || initial) {
         return false;
     }

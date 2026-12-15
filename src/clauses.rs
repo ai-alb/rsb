@@ -43,6 +43,11 @@ impl Clause<'_> {
     /// The text for the model. A clause that ends in `,` `;` `:` `…` or dots ends in a full stop, so that the model says it as the
     /// end of a sentence and not as a part that goes on. `?` and `!` stay. A run of numbers or single capitals gets commas (`listed`).
     pub fn spoken(&self) -> String {
+        close_gaps(&self.model_text())
+    }
+
+    /// `spoken` before the gaps before marks are closed.
+    fn model_text(&self) -> String {
         let (body, tail) = self.parts();
         if tail.contains(['?', '!']) || !tail.contains(mark) {
             return bracketed(&listed(self.text()));
@@ -139,10 +144,18 @@ fn list_item(word: &str) -> Option<ListItem> {
 /// The text with a comma after each item of a run of two or more numbers, or two or more capitals alone, that have no mark between
 /// them: `341 980 164` is said as `341, 980, 164`, `T Q L` as `T, Q, L`. Only the text for the model: the words of the text, the
 /// clauses and the highlight stay as they are. Without a mark the model says the run as one stream (R18, user 2026-12-15; the html
-/// does the same). Known miss: a number written in groups with spaces (`1 000 000`) is cut at the spaces.
+/// does the same). A number written in groups with spaces (`1 000 000`) is one item (`numbers::group_len`).
 fn listed(text: &str) -> String {
     let words: Vec<&str> = text.split(' ').collect();
     let last = words.len() - 1;
+    // The words of a number in groups after its first word: no comma before them.
+    let mut joined = vec![false; words.len()];
+    let mut at = 0;
+    while at < words.len() {
+        let n = crate::numbers::group_len(&words, at);
+        joined[at + 1..=at + n].fill(true);
+        at += n + 1;
+    }
     // The end of the clause may have marks: they do not count for the last word.
     let kinds: Vec<Option<ListItem>> = words
         .iter()
@@ -155,7 +168,7 @@ fn listed(text: &str) -> String {
             out.push(' ');
         }
         out.push_str(w);
-        if kinds[i].is_some() && i < last && kinds[i] == kinds[i + 1] {
+        if kinds[i].is_some() && i < last && kinds[i] == kinds[i + 1] && !joined[i + 1] {
             out.push(',');
         }
     }
@@ -191,6 +204,20 @@ fn bracketed(text: &str) -> String {
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// The text without white space before `. , ; : ! ? …`. A note mark that is left out of the read text (`Society1.`) leaves a gap there
+/// (`Society .`); the html closes it (`ttsSentences`, html 3376). Only the text for the model.
+fn close_gaps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if mark(c) {
+            let keep = out.trim_end().len();
+            out.truncate(keep);
+        }
+        out.push(c);
+    }
     out
 }
 

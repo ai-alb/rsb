@@ -234,6 +234,59 @@ pub fn get_number(word: &str, currency: Option<char>, head: bool) -> Option<Numb
     Some(Number { words: out, suffix: suffix.to_owned() })
 }
 
+/// The digits of `word` when only marks follow them (`000.`, `000)`), else None.
+fn bare_digits(word: &str) -> Option<&str> {
+    let d = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '\"', '\'', '\u{201D}', '\u{2019}']);
+    (!d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())).then_some(d)
+}
+
+/// Thousands written in groups with spaces (`1 000 000`, `12 345`, `$1 000`): how many words after `words[i]` belong to the number
+/// that starts there, 0 when none. Groups are three digits; the first word has one to three digits and no leading 0. `341 980 164` is
+/// a list, not a number: a first group of three digits counts only when the next group starts with 0 (`100 000`). Marks after a
+/// group end the number. Not in the html (R30).
+pub fn group_len(words: &[&str], i: usize) -> usize {
+    let first = words[i].trim_start_matches(['$', '\u{a3}', '\u{20ac}']);
+    if !(1..=3).contains(&first.len()) || first.starts_with('0') || !first.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let mut n = 0;
+    while let Some(w) = words.get(i + 1 + n) {
+        match bare_digits(w) {
+            Some(d) if d.len() == 3 => n += 1,
+            _ => break,
+        }
+        if bare_digits(w).is_some_and(|d| d.len() != w.len()) {
+            break;
+        }
+    }
+    if n > 0 && (first.len() < 3 || words[i + 1].starts_with('0')) {
+        n
+    } else {
+        0
+    }
+}
+
+/// The text with each number written in groups with spaces joined by commas (`1 000 000` is `1,000,000`), so that it is said as one
+/// number.
+pub fn fix_groups(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < words.len() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let n = group_len(&words, i);
+        out.push_str(words[i]);
+        for w in &words[i + 1..=i + n] {
+            out.push(',');
+            out.push_str(w);
+        }
+        i += n + 1;
+    }
+    out
+}
+
 /// Not in the html: `2005-2010` (or with an en dash) is said "2005 to 2010", the hyphen says nothing. Only two numbers of 1 to 4
 /// digits with nothing joined to them: not `2005-10-12`, `555-1234-5`, `COVID-19`, `1,250-1,300`, `3:30-4:30`, `v1.2-3`.
 pub fn fix_ranges(text: &str) -> String {

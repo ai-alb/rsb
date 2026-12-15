@@ -14,6 +14,7 @@ pub enum Action {
     NextHit,
     PrevHit,
     Define,
+    AddWord,
     ReadAloud,
     StopReading,
     PrevSentence,
@@ -25,7 +26,7 @@ pub enum Action {
     Settings,
 }
 
-pub const COUNT: usize = 15;
+pub const COUNT: usize = 16;
 
 /// In the order of the key editor; the position of an action is its number (`as usize`).
 pub const ALL: [Action; COUNT] = [
@@ -35,6 +36,7 @@ pub const ALL: [Action; COUNT] = [
     Action::NextHit,
     Action::PrevHit,
     Action::Define,
+    Action::AddWord,
     Action::ReadAloud,
     Action::StopReading,
     Action::PrevSentence,
@@ -55,6 +57,7 @@ impl Action {
             Action::NextHit => "Next hit",
             Action::PrevHit => "Previous hit",
             Action::Define => "Define selected word",
+            Action::AddWord => "Add to pronunciation",
             Action::ReadAloud => "Read aloud, pause",
             Action::StopReading => "Stop reading",
             Action::PrevSentence => "Previous sentence",
@@ -76,6 +79,7 @@ impl Action {
             Action::NextHit => "key_next_hit",
             Action::PrevHit => "key_prev_hit",
             Action::Define => "key_define",
+            Action::AddWord => "key_add_word",
             Action::ReadAloud => "key_read",
             Action::StopReading => "key_stop_reading",
             Action::PrevSentence => "key_prev_sentence",
@@ -111,6 +115,7 @@ const DEFAULTS: [Binding; COUNT] = [
     plain(Key::N),
     Binding { key: Key::N, ctrl: false, alt: false, shift: true },
     plain(Key::D),
+    plain(Key::P),
     plain(Key::R),
     Binding { key: Key::R, ctrl: false, alt: false, shift: true },
     plain(Key::OpenBracket),
@@ -213,6 +218,11 @@ pub fn load(read: impl Fn(&str) -> Option<String>) {
         if let Some(binding) = read(action.db_key()).and_then(|s| decode(&s)) {
             next[action as usize] = binding;
         }
+    }
+    // `P` is newer than the other actions: a user who gave it to one of them before keeps that, and this one moves.
+    let add = Action::AddWord as usize;
+    if read(Action::AddWord.db_key()).is_none() && ALL.iter().any(|&a| a != Action::AddWord && next[a as usize] == next[add]) {
+        next[add] = Binding { ctrl: true, ..next[add] };
     }
     let clash = (1..COUNT).any(|i| next[..i].contains(&next[i]));
     *table() = if clash { DEFAULTS } else { next };

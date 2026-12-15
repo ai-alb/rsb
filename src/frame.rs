@@ -39,6 +39,7 @@ impl eframe::App for App {
         let key = |action: keys::Action| !typing && ui.input(|i| keys::pressed(i, action));
         let (k_contents, k_bookmark, k_search, k_next, k_prev) = (key(keys::Action::Contents), key(keys::Action::Bookmark), key(keys::Action::Search), key(keys::Action::NextHit), key(keys::Action::PrevHit));
         let k_define = key(keys::Action::Define);
+        let k_add = key(keys::Action::AddWord);
         let (k_read, k_stop, k_sentence_back, k_sentence_next) = (key(keys::Action::ReadAloud), key(keys::Action::StopReading), key(keys::Action::PrevSentence), key(keys::Action::NextSentence));
         let (k_back, k_recents, k_full, k_quit, k_settings) = (key(keys::Action::Back), key(keys::Action::Recents), key(keys::Action::Fullscreen), key(keys::Action::Quit), key(keys::Action::Settings));
         // Recent books over the open book, the contents panel.
@@ -68,13 +69,19 @@ impl eframe::App for App {
         if self.voice.busy() && (k_sentence_back || k_sentence_next) {
             self.voice.skip(if k_sentence_back { -1 } else { 1 });
         }
-        // Define: the selected text on Google (html `D`). egui gives the text one frame after the key.
-        if !self.on_shelf() && k_define {
+        // Define: the selected text on Google (html `D`). The add key: the selected text into the pronunciation list. egui
+        // gives the text one frame after the key.
+        if !self.on_shelf() && (k_define || k_add) {
+            self.add_asked = k_add;
             define::ask(ui.ctx());
         }
-        if let Some(url) = define::answer(ui.ctx()).and_then(|text| define::url(&text)) {
-            if let Err(e) = define::open(&url) {
-                self.message = Some((format!("Cannot open the browser: {e}"), Instant::now()));
+        if let Some(text) = define::answer(ui.ctx()) {
+            if std::mem::take(&mut self.add_asked) {
+                self.add_word(&text);
+            } else if let Some(url) = define::url(&text) {
+                if let Err(e) = define::open(&url) {
+                    self.message = Some((format!("Cannot open the browser: {e}"), Instant::now()));
+                }
             }
         }
         // Search: opens the panel. Next hit / previous hit while the panel is open.
@@ -204,6 +211,18 @@ impl eframe::App for App {
             self.pron_changed(changed);
             if self.pronbox.take_copy() {
                 self.scan_words(ui.ctx());
+            }
+            let words = self.pronbox.uses.take_wanted();
+            if !words.is_empty() {
+                self.count_words(ui.ctx(), words);
+            }
+            if let Some(block) = self.pronbox.uses.take_jump() {
+                if self.book.as_ref().is_some_and(|b| block < b.blocks.len()) {
+                    self.go(ui.ctx(), block);
+                }
+            }
+            if !self.pronbox.open {
+                self.spoken = None;
             }
         }
         // A press outside the recent books popup closes it (html); its own button toggles it.

@@ -94,6 +94,20 @@ pub fn load(db: Option<&Db>, book: Option<&str>) -> Vec<Rule> {
     rules
 }
 
+/// Books write `\u{2019}` where a typed rule has `'`: both are one letter to a rule.
+fn apostrophe(c: char) -> char {
+    if c == '\u{2019}' {
+        '\''
+    } else {
+        c
+    }
+}
+
+/// A word as a rule has it: lower case, one space between words.
+pub fn key(word: &str) -> String {
+    word.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 /// The end of the rule's word in `chars` from `at`, with the `s` or `'s` after it (`Jiho's`), when the word is there as a whole word.
 /// Any case; a space in the rule is one or more white space characters of the text.
 fn match_at(chars: &[char], at: usize, word: &[char]) -> Option<(usize, String)> {
@@ -108,7 +122,7 @@ fn match_at(chars: &[char], at: usize, word: &[char]) -> Option<(usize, String)>
             }
         } else {
             let mut low = chars.get(i)?.to_lowercase();
-            if low.next() != Some(w) || low.next().is_some() {
+            if low.next().map(apostrophe) != Some(apostrophe(w)) || low.next().is_some() {
                 return None;
             }
             i += 1;
@@ -124,6 +138,46 @@ fn match_at(chars: &[char], at: usize, word: &[char]) -> Option<(usize, String)>
         _ => return None,
     };
     edge(i + tail).then(|| (i + tail, chars[i..i + tail].iter().collect()))
+}
+
+/// How often each of `words` (lower case, one space between words) is in `texts`, and the first text that has it. Matched as
+/// `apply` matches, each word on its own. One pass over the texts: the words are filed under their first letter.
+pub fn uses(texts: &[String], words: &[String]) -> Vec<(usize, usize)> {
+    let words: Vec<Vec<char>> = words.iter().map(|w| w.chars().collect()).collect();
+    let mut by_first: HashMap<char, Vec<usize>> = HashMap::new();
+    for (n, word) in words.iter().enumerate() {
+        if let Some(&c) = word.first() {
+            by_first.entry(apostrophe(c)).or_default().push(n);
+        }
+    }
+    let mut found = vec![(0usize, 0usize); words.len()];
+    for (at, text) in texts.iter().enumerate() {
+        let chars: Vec<char> = text.chars().collect();
+        for i in 0..chars.len() {
+            if i > 0 && chars[i - 1].is_alphanumeric() {
+                continue;
+            }
+            let Some(list) = chars[i].to_lowercase().next().and_then(|c| by_first.get(&apostrophe(c))) else { continue };
+            for &n in list {
+                if match_at(&chars, i, &words[n]).is_some() {
+                    if found[n].0 == 0 {
+                        found[n].1 = at;
+                    }
+                    found[n].0 += 1;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The word for a new rule from selected text: without the marks round it and a closing `'s` (a rule covers it). None:
+/// nothing is left, or more than six words.
+pub fn picked(selection: &str) -> Option<String> {
+    let line = selection.split_whitespace().collect::<Vec<_>>().join(" ");
+    let word = line.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = word.strip_suffix("'s").or_else(|| word.strip_suffix("\u{2019}s")).unwrap_or(word);
+    (!word.is_empty() && word.split(' ').count() <= 6 && !word.contains('=')).then(|| word.to_owned())
 }
 
 /// `'d`, `'ll`, `'m`, `'re`, `'ve` at `at`: where it ends and what it sounds like.

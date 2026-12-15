@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "rsbook"
-version = "1.0.19"
+version = "1.0.20"
 dependencies = [
  "eframe",
  "image",

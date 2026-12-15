@@ -160,6 +160,32 @@ impl App {
         }
     }
 
+    /// The add key: the selected word goes into a new row of the pronunciation list.
+    pub fn add_word(&mut self, selection: &str) {
+        match crate::pron::picked(selection) {
+            Some(word) => self.pronbox.add_word(&self.voice.folder(), word),
+            None => self.message = Some(("Select one to six words first.".to_owned(), Instant::now())),
+        }
+    }
+
+    /// Counts `words` of the pronunciation list in the book, on a thread; the panel takes the result. Not while only a part of
+    /// the book is loaded: the block numbers would be those of the part.
+    pub fn count_words(&mut self, ctx: &egui::Context, words: Vec<String>) {
+        let Some(book) = self.book.as_ref().filter(|b| !b.partial) else { return };
+        let texts = match &self.spoken {
+            Some((opened, texts)) if *opened == self.opened => texts.clone(),
+            _ => std::sync::Arc::new(book.blocks.iter().map(|b| crate::blank::spoken(book, b)).collect::<Vec<_>>()),
+        };
+        self.spoken = Some((self.opened, texts.clone()));
+        let (send, receive) = std::sync::mpsc::channel();
+        let (ctx, asked) = (ctx.clone(), words.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(crate::pron::uses(&texts, &asked));
+            ctx.request_repaint();
+        });
+        self.pronbox.uses.counting(words, receive);
+    }
+
     /// The panel changed the stored list: the voice takes the new rules for what it makes from now on.
     pub fn pron_changed(&mut self, changed: Result<bool, String>) {
         match changed {

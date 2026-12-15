@@ -38,6 +38,7 @@ mod pron;
 mod pronbox;
 mod pronpaste;
 mod pronscan;
+mod pronuse;
 mod recents;
 mod scroll;
 mod search;
@@ -164,6 +165,10 @@ struct App {
     readbox: readbox::ReadBox,
     /// The pronunciation list panel.
     pronbox: pronbox::PronBox,
+    /// The selected text asked for is for the pronunciation list, not for Define.
+    add_asked: bool,
+    /// The text of every block for the counts of the list, kept while its panel is open: (`opened`, texts).
+    spoken: Option<(u32, std::sync::Arc<Vec<String>>)>,
     /// The sentence the view has still to bring into place (read aloud).
     reading: Option<voice::Reading>,
     /// The sentence being read, and whether it was on screen last frame: the view follows only while it is.

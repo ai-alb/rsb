@@ -1,8 +1,10 @@
+//! Over 500 lines on purpose: the panel's state and its drawing stay together.
 //! The pronunciation list panel (`design.md` D3, row layout A): opened from its button in the bar, closed by its cross only.
 //! Not in the html, which has one text box in the read aloud dialog; the panel looks like its search panel (CSS 148-160), the
 //! tabs like the contents tabs (50-53). One row per rule, `word | spoken as | x`, for this book or for all books. A row with a
 //! fault is marked and not saved. `LLM paste` adds the rules of an LLM answer (existing words win), `Undo last paste` takes
-//! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`).
+//! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`). Under each row: how often the book has
+//! the word, a click goes to the first place. The add key puts the selected word in a new row (`add_word`).
 
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -14,6 +16,7 @@ use crate::g2p::{self, Json};
 use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
 use crate::pronscan::{self, Scan};
+use crate::pronuse::{self, Uses};
 use crate::{library, pron, pronpaste, widgets};
 
 /// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
@@ -50,8 +53,12 @@ pub struct PronBox {
     /// `rows` differ from what is stored.
     dirty: bool,
     next: u64,
-    /// The new row whose word box takes the keyboard.
-    focus: Option<u64>,
+    /// The row whose box takes the keyboard: its word box, or with `true` its "spoken as" box.
+    focus: Option<(u64, bool)>,
+    /// The word from the book to put in a row (`add_word`), until the list is read.
+    pending: Option<String>,
+    /// How often the book has each word (the line under its row).
+    pub uses: Uses,
     /// The phonemes the voice has; None: its `config.json` could not be read, so none is refused.
     known: Option<HashSet<char>>,
     /// `LLM paste` was pressed at this moment: the clipboard text arrives as a paste event a frame later.
@@ -124,6 +131,25 @@ impl PronBox {
         if !self.dirty {
             self.key = None;
         }
+    }
+
+    /// Opens the panel with `word` (from the book) in a row, the keyboard in its "spoken as" box.
+    pub fn add_word(&mut self, folder: &std::path::Path, word: String) {
+        self.open_panel(folder);
+        self.pending = Some(word);
+    }
+
+    /// The row of `word`: the one that has it, else a new one.
+    fn place_word(&mut self, word: String) {
+        let key = pronscan::name(&word);
+        let had = self.rows.iter().find(|r| pronscan::name(&r.word) == key).map(|r| r.id);
+        let id = had.unwrap_or_else(|| {
+            self.next += 1;
+            self.rows.push(Row { id: self.next, word, said: String::new() });
+            self.next
+        });
+        self.filter.clear();
+        self.focus = Some((id, true));
     }
 
     /// `LLM copy` was pressed since the last call.
@@ -298,6 +324,12 @@ impl PronBox {
             self.key = None;
             self.load(db, want)?;
         }
+        if self.key.is_some() {
+            if let Some(word) = self.pending.take() {
+                self.place_word(word);
+            }
+        }
+        self.uses.update(book);
         // An LLM answer: from `LLM paste` (any time within 5 s), or Ctrl+V with the pointer on the panel and no box having the keyboard.
         let pasted = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None }));
         if let Some(text) = pasted {
@@ -326,6 +358,8 @@ impl PronBox {
         let (mut close, mut add, mut remove, mut typing, mut tab) = (false, false, None, false, self.all);
         let (mut ask, mut undo_click, can_undo, note) = (false, false, !self.undo.is_empty(), self.note.clone());
         let (mut copy, scanning) = (false, self.scan.is_some());
+        // The row whose word is being typed (not counted yet), and a clicked count.
+        let (mut editing, mut go) = (None, None);
         let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -362,8 +396,8 @@ impl PronBox {
                     // Room for the scroll bar is kept, so that the close box is never under it.
                     let box_width = ((inner - CLOSE - 2.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
                     for (i, row) in self.rows.iter_mut().enumerate() {
-                        let new = self.focus == Some(row.id);
-                        let shown = filter.is_empty() || new || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
+                        let new = self.focus.filter(|f| f.0 == row.id).map(|f| f.1);
+                        let shown = filter.is_empty() || new.is_some() || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
                         if !shown {
                             continue;
                         }
@@ -379,12 +413,19 @@ impl PronBox {
                                 colors.fg.gamma_multiply(0.75)
                             };
                             let said = field(ui, egui::Id::unique(("pronunciation said", row.id)), &mut row.said, "spoken as", box_width, ink, colors);
-                            if new {
-                                word.request_focus();
-                                word.scroll_to_me(None);
-                                self.focus = None;
+                            if let Some(on_said) = new {
+                                let target = if on_said { &said } else { &word };
+                                target.request_focus();
+                                target.scroll_to_me(None);
+                                // A panel that has just opened is only measured in this frame: asked again in the next.
+                                if !ui.is_sizing_pass() {
+                                    self.focus = None;
+                                }
                             }
-                            typing |= word.has_focus() || said.has_focus() || new;
+                            if word.has_focus() {
+                                editing = Some(row.id);
+                            }
+                            typing |= word.has_focus() || said.has_focus() || new.is_some();
                             self.dirty |= word.changed() || said.changed();
                             let (cross, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
                             if widgets::close(ui, cross, egui::Id::unique(("pronunciation remove", row.id)), icons, colors.border, colors).clicked() {
@@ -393,6 +434,11 @@ impl PronBox {
                         });
                         if let Some(fault) = fault {
                             library::put(ui, fault, widgets::font(11.0 * ZOOM), inner, 2, theme::RED);
+                        }
+                        if let Some((times, block)) = self.uses.get(&row.word) {
+                            if pronuse::line(ui, times, inner, colors) {
+                                go = Some(block);
+                            }
                         }
                     }
                 });
@@ -431,6 +477,11 @@ impl PronBox {
             });
         });
         self.rect = Some(area.response.rect);
+        if go.is_some() {
+            ctx.request_repaint();
+        }
+        let done = self.rows.iter().filter(|r| Some(r.id) != editing).map(|r| r.word.as_str());
+        self.uses.after(book, done, go);
         if copy {
             self.copy_asked = true;
             ctx.request_repaint();
@@ -450,7 +501,7 @@ impl PronBox {
         if add && self.key.is_some() {
             self.next += 1;
             self.rows.push(Row { id: self.next, ..Row::default() });
-            self.focus = Some(self.next);
+            self.focus = Some((self.next, false));
             self.filter.clear();
             typing = true;
             ctx.request_repaint();

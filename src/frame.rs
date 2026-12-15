@@ -391,6 +391,7 @@ impl eframe::App for App {
         if let Some((pick, text)) = self.copy_menu.show(ui.ctx(), &colors) {
             match pick {
                 copymenu::Pick::Copy => ui.ctx().copy_text(text),
+                copymenu::Pick::Llm => self.word_copy(ui.ctx(), &text),
                 copymenu::Pick::Define => {
                     if let Some(url) = define::url(&text) {
                         if let Err(e) = define::open(&url) {
@@ -400,6 +401,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.word_copied(ui.ctx());
         if let Some(action) = picked {
             let ctx = ui.ctx().clone();
             self.recents_action(&ctx, action);

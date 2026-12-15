@@ -156,6 +156,8 @@ struct App {
     prefs: prefs::Prefs,
     /// Right-click menu on selected text (Copy, Define).
     copy_menu: copymenu::Menu,
+    /// The lookup of the menu's `LLM copy` while it runs.
+    word_job: Option<std::sync::mpsc::Receiver<Result<pronscan::Scan, String>>>,
     /// Read aloud.
     voice: voice::Voice,
     /// The read aloud dialog.

@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
 use eframe::egui;
@@ -219,8 +219,39 @@ fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
     phonemizer.knows(word) || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
 }
 
+/// The prompt for an LLM: its rules, then one row (word | times | guess | sentence) for each of `found` (key, word as written,
+/// times, sentence).
+fn prompt_for(folder: &Path, phonemizer: &Phonemizer, found: &[(String, String, usize, String)]) -> Result<String, String> {
+    let [dll, _model, config, _gold, _silver, names_model, names_json, _tags] = voice::FILES.map(|file| folder.join(file));
+    let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
+    let Json::Obj(mut config) = g2p::read(&read(&config)?) else { return Err("config.json is not readable".to_owned()) };
+    let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
+    let allowed: Vec<String> = SOUNDS.chars().map(String::from).filter(|s| vocab.contains_key(s)).collect();
+    let mut names = Names::load(voice::environment(&dll)?, &names_model, &read(&names_json)?)?;
+    let mut prompt = format!(
+        "{HEADER}\n\
+         A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly: how often each \
+         comes, the sounds the voice will guess, and a sentence from the book.\n\
+         Work out how each word is really said (British English; a name as its owner says it, as near as these sounds allow).\n\
+         Answer only for the words whose guess is wrong, one per line, in a code block, nothing else:\n\
+         Word = /sounds/\n\
+         Write the word as listed. After the last one write a line with only END. Write END even when no guess is wrong.\n\
+         Use only these symbols: {}\n\
+         A as in face, I as in price, Q as in goat, W as in mouth, Y as in boy, a as in trap, ɑː as in palm, ɒ as in lot, \
+         ɔː as in thought, ɜː as in nurse, ʤ as in judge, ʧ as in chat, ɹ is r, ᵊ is a very short schwa. ˈ goes before the \
+         stressed vowel, ˌ before a vowel with second stress.\n\n\
+         Words (word | times | guess | sentence):\n",
+        allowed.join(" ")
+    );
+    for (_, written, count, example) in found {
+        let guess = phonemizer.phonemize(written, &[], Some(&mut names));
+        prompt.push_str(&format!("{written} | {count} | /{}/ | {example}\n", guess.trim()));
+    }
+    Ok(prompt)
+}
+
 fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Result<Scan, String> {
-    let [dll, _model, config, gold, silver, names_model, names_json, tags] = voice::FILES.map(|file| folder.join(file));
+    let [_dll, _model, _config, gold, silver, _names_model, _names_json, tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let (gold, silver) = (read(&gold)?, read(&silver)?);
     let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
@@ -248,29 +279,7 @@ fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Resu
     if found.is_empty() {
         return Ok(Scan { prompt: String::new(), words: Vec::new(), total });
     }
-    let Json::Obj(mut config) = g2p::read(&read(&config)?) else { return Err("config.json is not readable".to_owned()) };
-    let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
-    let allowed: Vec<String> = SOUNDS.chars().map(String::from).filter(|s| vocab.contains_key(s)).collect();
-    let mut names = Names::load(voice::environment(&dll)?, &names_model, &read(&names_json)?)?;
-    let mut prompt = format!(
-        "{HEADER}\n\
-         A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly: how often each \
-         comes, the sounds the voice will guess, and a sentence from the book.\n\
-         Work out how each word is really said (British English; a name as its owner says it, as near as these sounds allow).\n\
-         Answer only for the words whose guess is wrong, one per line, in a code block, nothing else:\n\
-         Word = /sounds/\n\
-         Write the word as listed. After the last one write a line with only END. Write END even when no guess is wrong.\n\
-         Use only these symbols: {}\n\
-         A as in face, I as in price, Q as in goat, W as in mouth, Y as in boy, a as in trap, ɑː as in palm, ɒ as in lot, \
-         ɔː as in thought, ɜː as in nurse, ʤ as in judge, ʧ as in chat, ɹ is r, ᵊ is a very short schwa. ˈ goes before the \
-         stressed vowel, ˌ before a vowel with second stress.\n\n\
-         Words (word | times | guess | sentence):\n",
-        allowed.join(" ")
-    );
-    for (_, written, count, example) in &found {
-        let guess = phonemizer.phonemize(written, &[], Some(&mut names));
-        prompt.push_str(&format!("{written} | {count} | /{}/ | {example}\n", guess.trim()));
-    }
+    let prompt = prompt_for(folder, &phonemizer, &found)?;
     Ok(Scan { prompt, words: found.into_iter().map(|f| f.0).collect(), total })
 }
 
@@ -306,4 +315,92 @@ fn start(ctx: &egui::Context, folder: PathBuf, texts: Vec<(bool, String)>, skip:
         ctx.request_repaint();
     });
     receive
+}
+
+/// The words of a selection for the right-click `LLM copy`: one to three, as written.
+fn pick(selection: &str) -> Option<Vec<String>> {
+    let found: Vec<String> = words(selection).into_iter().map(|(word, _)| word.to_owned()).collect();
+    (!found.is_empty() && found.len() <= 3).then_some(found)
+}
+
+/// How often the book has the words of `phrase` one after the other (in any case), and the first sentence that has them.
+fn find(texts: &[(bool, String)], phrase: &[String]) -> (usize, String) {
+    let want: Vec<String> = phrase.iter().map(|w| name(w)).collect();
+    let (mut count, mut first) = (0usize, String::new());
+    for (_, text) in texts {
+        for sentence in chunks::sentences(text) {
+            let seen = words(sentence);
+            let hits = seen.windows(want.len()).filter(|run| run.iter().zip(&want).all(|(&(word, _), key)| name(word) == *key)).count();
+            if hits > 0 {
+                if count == 0 {
+                    first = example(sentence, &phrase[0]);
+                }
+                count += hits;
+            }
+        }
+    }
+    (count, first)
+}
+
+/// The prompt of one selected word (or two or three): its row has the times and the first sentence of the book.
+fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String]) -> Result<Scan, String> {
+    let [_dll, _model, _config, gold, silver, _names_model, _names_json, tags] = voice::FILES.map(|file| folder.join(file));
+    let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
+    let (gold, silver) = (read(&gold)?, read(&silver)?);
+    let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
+    let (count, sentence) = find(texts, phrase);
+    let written = phrase.join(" ");
+    let found = vec![(name(&written), written, count.max(1), sentence)];
+    Ok(Scan { prompt: prompt_for(folder, &phonemizer, &found)?, words: Vec::new(), total: 1 })
+}
+
+impl App {
+    /// `LLM copy` of the right-click menu: the selected word, with its sentence in the book, goes on the clipboard as a prompt.
+    pub fn word_copy(&mut self, ctx: &egui::Context, selection: &str) {
+        let Some(book) = &self.book else { return };
+        if book.partial {
+            self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+            return;
+        }
+        let Some(phrase) = pick(selection) else {
+            self.message = Some(("Select one to three words.".to_owned(), Instant::now()));
+            return;
+        };
+        if self.word_job.is_some() {
+            self.message = Some(("Still looking up the last word.".to_owned(), Instant::now()));
+            return;
+        }
+        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().map(|b| (b.heading, blank::spoken(book, b))).collect());
+        let (send, receive) = mpsc::channel();
+        let (ctx, folder) = (ctx.clone(), self.voice.folder());
+        std::thread::spawn(move || {
+            let _ = send.send(one(&folder, &texts, &phrase));
+            ctx.request_repaint();
+        });
+        self.word_job = Some(receive);
+        self.message = Some(("Looking up the word\u{2026}".to_owned(), Instant::now()));
+    }
+
+    /// Once a frame: the lookup of `word_copy` has ended, and the prompt goes on the clipboard.
+    pub fn word_copied(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.word_job else { return };
+        let result = match job.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the lookup stopped".to_owned()),
+            Ok(result) => result,
+        };
+        self.word_job = None;
+        let note = match result {
+            Err(e) => format!("Cannot look up the word: {e}"),
+            // The answer is about this word only: it marks no word of an earlier copy as checked.
+            Ok(found) => match self.db.as_ref().map_or(Ok(()), |db| keep_batch(db, &[])) {
+                Err(e) => e,
+                Ok(()) => {
+                    ctx.copy_text(found.prompt);
+                    "Copied the word with a prompt. Paste into an LLM, then LLM paste in the pronunciation list.".to_owned()
+                }
+            },
+        };
+        self.message = Some((note, Instant::now()));
+    }
 }

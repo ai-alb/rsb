@@ -1,4 +1,4 @@
-//! Right-click menu on selected text: `Copy` and `Define` (user 2026-12-13: "copy right click still not done"). Not in the html, which
+//! Right-click menu on selected text: `Copy`, `Define` and `LLM copy` (user 2026-12-13: "copy right click still not done"). Not in the html, which
 //! has the browser's own menu; it looks like the html's drop-down list (`::picker(select)`, lines 296-298), each row with its key.
 //! egui ends a selection on any press, so `define.rs` takes the right press out of the input and asks for the selected text in the
 //! same frame. This menu opens one frame later with that text.
@@ -23,6 +23,8 @@ const MARGIN: f32 = 8.0;
 pub enum Pick {
     Copy,
     Define,
+    /// A prompt for an LLM about the selected word (`pronscan.rs` `word_copy`).
+    Llm,
 }
 
 #[derive(Default)]
@@ -42,7 +44,7 @@ impl Menu {
         let (at, text) = self.open.clone()?;
         let screen = ctx.content_rect();
         let outer = WIDTH + 2.0 * (PAD.round() + BORDER);
-        let height = 2.0 * ROW + 2.0 * (PAD.round() + BORDER);
+        let height = 3.0 * ROW + 2.0 * (PAD.round() + BORDER);
         let x = at.x.min(screen.right() - outer - MARGIN).max(screen.left() + MARGIN);
         let y = at.y.min(screen.bottom() - height - MARGIN).max(screen.top() + MARGIN);
         let frame = egui::Frame::new()
@@ -57,7 +59,7 @@ impl Menu {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let define = keys::text(keys::get(keys::Action::Define));
-                for (label, key, what) in [("Copy", "Ctrl + C", Pick::Copy), ("Define", define.as_str(), Pick::Define)] {
+                for (label, key, what) in [("Copy", "Ctrl + C", Pick::Copy), ("Define", define.as_str(), Pick::Define), ("LLM copy", "", Pick::Llm)] {
                     if row(ui, label, key, colors).clicked() {
                         pick = Some(what);
                     }

@@ -1,0 +1,309 @@
+//! `LLM copy` of the pronunciation list (`design.md` D3, LLM words): the words of the book that the voice may get wrong, each
+//! with the voice's guess and one sentence, as a prompt for an LLM. Its answer comes back through `LLM paste`. A word is one to
+//! check when no dictionary has it, or when the dictionaries have it in lower case only and the book writes it with a capital in
+//! the middle of sentences (a name). Words on a list and words checked before are left out.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Instant;
+
+use eframe::egui;
+
+use crate::db::Db;
+use crate::g2p::{self, Json};
+use crate::names::Names;
+use crate::phonemize::Phonemizer;
+use crate::{blank, chunks, pron, voice, App};
+
+/// Words in one copy.
+const BATCH_SIZE: usize = 200;
+/// Characters of the example sentence, at most.
+const EXAMPLE: usize = 160;
+/// Database keys: the words checked before (all books), and the words of the last copy.
+const CHECKED: &str = "pron_checked";
+const BATCH: &str = "pron_batch";
+/// The first line of the prompt: a paste that starts with it is the prompt itself, not an answer.
+pub const HEADER: &str = "rsbk pronunciation check";
+/// The sounds of the British dictionaries: the ones the prompt allows, if the voice has them.
+const SOUNDS: &str = "bdfhjklmnpstvwzðŋɡɹʃʒʤʧθAIQWYaiuɑɒɔəɛɜɪʊʌᵊːˈˌ";
+
+const TITLES: [&str; 6] = ["Mr", "Mrs", "Ms", "Dr", "Prof", "St"];
+
+/// The result of a scan.
+pub struct Scan {
+    pub prompt: String,
+    /// The words in the prompt, lower case.
+    pub words: Vec<String>,
+    /// All words to check, those of later copies included.
+    pub total: usize,
+}
+
+/// The form in which words are compared: lower case, plain apostrophe, one space between words.
+pub fn name(word: &str) -> String {
+    word.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().replace('\u{2019}', "'")
+}
+
+fn list(db: &Db, key: &str) -> Result<String, String> {
+    Ok(db.setting(key).map_err(|e| format!("Cannot read the checked words: {e}"))?.unwrap_or_default())
+}
+
+fn store(db: &Db, key: &str, value: &str) -> Result<(), String> {
+    db.set_setting(key, value).map_err(|e| format!("Cannot save the checked words: {e}"))
+}
+
+/// Keeps the words of a copy until its answer is pasted.
+pub fn keep_batch(db: &Db, words: &[String]) -> Result<(), String> {
+    store(db, BATCH, &words.join("\n"))
+}
+
+/// A whole answer (with `END`) was pasted: the words of the copy that it says nothing about are right, and are not asked again.
+/// `answered`: the words of its lines, as `name` gives them. Returns how many were marked.
+pub fn mark_checked(db: &Db, answered: &HashSet<String>) -> Result<usize, String> {
+    let batch = list(db, BATCH)?;
+    let new: Vec<&str> = batch.lines().filter(|w| !answered.contains(*w)).collect();
+    if !new.is_empty() {
+        let mut checked = list(db, CHECKED)?;
+        for word in &new {
+            checked.push_str(word);
+            checked.push('\n');
+        }
+        store(db, CHECKED, &checked)?;
+    }
+    store(db, BATCH, "")?;
+    Ok(new.len())
+}
+
+/// The words that a copy leaves out: on the list for all books or for this one, or checked before.
+fn skipped(db: &Db, book: Option<&str>) -> Result<HashSet<String>, String> {
+    let mut out: HashSet<String> = list(db, CHECKED)?.lines().map(str::to_owned).collect();
+    let mut rules = list(db, pron::GLOBAL)?;
+    if let Some(book) = book {
+        rules.push('\n');
+        rules.push_str(&list(db, &pron::book_key(book))?);
+    }
+    out.extend(pron::parse(&rules).into_iter().map(|(word, _)| name(&word)));
+    Ok(out)
+}
+
+fn joins(c: char) -> bool {
+    matches!(c, '\'' | '\u{2019}' | '-')
+}
+
+/// A letter of the Latin script, or an accent on one: the voice reads no other.
+fn latin(c: char) -> bool {
+    (c.is_alphabetic() && (c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c))) || ('\u{300}'..='\u{36F}').contains(&c)
+}
+
+/// The words of a sentence, each with whether it starts the sentence or a quotation. Words next to digits are left out, and so
+/// are words of other scripts.
+fn words(sentence: &str) -> Vec<(&str, bool)> {
+    let chars: Vec<(usize, char)> = sentence.char_indices().collect();
+    let part = |k: usize| chars.get(k).is_some_and(|&(_, c)| c.is_alphanumeric() || ('\u{300}'..='\u{36F}').contains(&c));
+    let mut out: Vec<(&str, bool)> = Vec::new();
+    // Nothing but quotes, brackets and spaces so far, or a mark that ends a sentence or opens a quotation.
+    let mut opens = true;
+    let mut k = 0;
+    while k < chars.len() {
+        let (from, c) = chars[k];
+        if !part(k) {
+            // `Mr. Holt`: the stop of a title ends no sentence.
+            let title = c == '.' && out.last().is_some_and(|&(w, _)| TITLES.contains(&w));
+            if !title && matches!(c, '.' | '!' | '?' | '\u{2026}' | ':' | '\u{201C}' | '\u{2018}' | '"') {
+                opens = true;
+            } else if matches!(c, ',' | ';') {
+                opens = false;
+            }
+            k += 1;
+            continue;
+        }
+        let mut end = k + 1;
+        while part(end) || (chars.get(end).is_some_and(|&(_, c)| joins(c)) && part(end + 1)) {
+            end += 1;
+        }
+        let to = chars.get(end).map_or(sentence.len(), |&(at, _)| at);
+        let mut word = &sentence[from..to];
+        // `Jiho's`, `Jiho'll`: the word itself (a rule covers `'s`).
+        if let Some(at) = word.rfind(['\'', '\u{2019}']) {
+            let tail = word[at..].chars().skip(1).collect::<String>().to_lowercase();
+            if matches!(tail.as_str(), "s" | "d" | "ll" | "re" | "ve" | "m") {
+                word = &word[..at];
+            }
+        }
+        if word.chars().all(|c| latin(c) || joins(c)) {
+            out.push((word, opens));
+        }
+        opens = false;
+        k = end;
+    }
+    out
+}
+
+/// What the book shows of one word.
+#[derive(Default)]
+struct Seen {
+    count: usize,
+    /// Times with a capital (not all capitals) in the middle of a sentence, and times in lower case.
+    capital: usize,
+    lower: usize,
+    /// As written: with a capital in a sentence, and the first way seen.
+    named: Option<String>,
+    first: String,
+    /// The sentence, and whether the word has a capital in the middle of it there.
+    example: String,
+    middle: bool,
+}
+
+/// At most `EXAMPLE` characters of `sentence` round `word`, on one line, without `=` and `|` (they would look like the list).
+fn example(sentence: &str, word: &str) -> String {
+    let line = sentence.split_whitespace().collect::<Vec<_>>().join(" ").replace(['=', '|'], " ");
+    let count = line.chars().count();
+    if count <= EXAMPLE {
+        return line;
+    }
+    let at = line.find(word).map_or(0, |i| line[..i].chars().count());
+    let from = at.saturating_sub(EXAMPLE / 2).min(count - EXAMPLE);
+    line.chars().skip(from).take(EXAMPLE).collect()
+}
+
+/// Every different word of the texts (heading, text).
+fn collect(texts: &[(bool, String)]) -> HashMap<String, Seen> {
+    let mut all: HashMap<String, Seen> = HashMap::new();
+    for (heading, text) in texts {
+        for sentence in chunks::sentences(text) {
+            for (word, opens) in words(sentence) {
+                if word.chars().count() < 2 {
+                    continue;
+                }
+                let seen = all.entry(name(word)).or_default();
+                seen.count += 1;
+                let shout = word.chars().all(|c| !c.is_lowercase());
+                let capital = !shout && word.chars().next().is_some_and(char::is_uppercase);
+                // A heading has capitals on every word: they tell nothing.
+                let middle = capital && !opens && !*heading;
+                if middle {
+                    seen.capital += 1;
+                } else if word.chars().all(|c| !c.is_uppercase()) {
+                    seen.lower += 1;
+                }
+                if capital && seen.named.is_none() {
+                    seen.named = Some(word.to_owned());
+                }
+                if seen.count == 1 {
+                    seen.first = word.to_owned();
+                }
+                if seen.count == 1 || (middle && !seen.middle) {
+                    seen.example = example(sentence, word);
+                    seen.middle = middle;
+                }
+            }
+        }
+    }
+    all
+}
+
+/// The words that a dictionary file has in lower case only (`may`, not `May` beside it).
+fn lower_only(text: &str, out: &mut HashSet<String>, capitals: &mut HashSet<String>) {
+    let Json::Obj(map) = g2p::read(text) else { return };
+    for word in map.keys() {
+        if word.chars().all(|c| !c.is_uppercase()) {
+            out.insert(word.clone());
+        } else {
+            capitals.insert(word.to_lowercase());
+        }
+    }
+}
+
+/// The word is in a dictionary as the voice looks it up, whole or in each of its parts at the hyphens.
+fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
+    phonemizer.knows(word) || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
+}
+
+fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Result<Scan, String> {
+    let [dll, _model, config, gold, silver, names_model, names_json, tags] = voice::FILES.map(|file| folder.join(file));
+    let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
+    let (gold, silver) = (read(&gold)?, read(&silver)?);
+    let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
+    let (mut lower, mut capitals) = (HashSet::new(), HashSet::new());
+    lower_only(&gold, &mut lower, &mut capitals);
+    lower_only(&silver, &mut lower, &mut capitals);
+    let mut found: Vec<(String, String, usize, String)> = Vec::new();
+    for (key, seen) in collect(texts) {
+        if skip.contains(&key) {
+            continue;
+        }
+        let name_like = seen.capital >= 2 && seen.capital > seen.lower && lower.contains(&key) && !capitals.contains(&key);
+        let written = match (&seen.named, seen.lower > seen.capital) {
+            (Some(named), false) => named.clone(),
+            (_, true) => key.clone(),
+            (None, false) => seen.first.clone(),
+        };
+        if name_like || !answered(&phonemizer, &written) {
+            found.push((key, written, seen.count, seen.example));
+        }
+    }
+    let total = found.len();
+    found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    found.truncate(BATCH_SIZE);
+    if found.is_empty() {
+        return Ok(Scan { prompt: String::new(), words: Vec::new(), total });
+    }
+    let Json::Obj(mut config) = g2p::read(&read(&config)?) else { return Err("config.json is not readable".to_owned()) };
+    let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
+    let allowed: Vec<String> = SOUNDS.chars().map(String::from).filter(|s| vocab.contains_key(s)).collect();
+    let mut names = Names::load(voice::environment(&dll)?, &names_model, &read(&names_json)?)?;
+    let mut prompt = format!(
+        "{HEADER}\n\
+         A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly: how often each \
+         comes, the sounds the voice will guess, and a sentence from the book.\n\
+         Work out how each word is really said (British English; a name as its owner says it, as near as these sounds allow).\n\
+         Answer only for the words whose guess is wrong, one per line, in a code block, nothing else:\n\
+         Word = /sounds/\n\
+         Write the word as listed. After the last one write a line with only END. Write END even when no guess is wrong.\n\
+         Use only these symbols: {}\n\
+         A as in face, I as in price, Q as in goat, W as in mouth, Y as in boy, a as in trap, ɑː as in palm, ɒ as in lot, \
+         ɔː as in thought, ɜː as in nurse, ʤ as in judge, ʧ as in chat, ɹ is r, ᵊ is a very short schwa. ˈ goes before the \
+         stressed vowel, ˌ before a vowel with second stress.\n\n\
+         Words (word | times | guess | sentence):\n",
+        allowed.join(" ")
+    );
+    for (_, written, count, example) in &found {
+        let guess = phonemizer.phonemize(written, &[], Some(&mut names));
+        prompt.push_str(&format!("{written} | {count} | /{}/ | {example}\n", guess.trim()));
+    }
+    Ok(Scan { prompt, words: found.into_iter().map(|f| f.0).collect(), total })
+}
+
+impl App {
+    /// `LLM copy` was pressed: the words of the whole book are looked over on a thread; the panel takes the result.
+    pub fn scan_words(&mut self, ctx: &egui::Context) {
+        let Some(book) = &self.book else { return };
+        if book.partial {
+            self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
+            return;
+        }
+        // The rows on screen count as rules.
+        self.save_pron();
+        let Some(db) = &self.db else { return };
+        let skip = match skipped(db, self.path.as_deref()) {
+            Ok(skip) => skip,
+            Err(e) => {
+                self.message = Some((e, Instant::now()));
+                return;
+            }
+        };
+        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().map(|b| (b.heading, blank::spoken(book, b))).collect());
+        let job = start(ctx, self.voice.folder(), texts, skip);
+        self.pronbox.scanning(job);
+    }
+}
+
+fn start(ctx: &egui::Context, folder: PathBuf, texts: Vec<(bool, String)>, skip: HashSet<String>) -> Receiver<Result<Scan, String>> {
+    let (send, receive) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(scan(&folder, &texts, &skip));
+        ctx.request_repaint();
+    });
+    receive
+}

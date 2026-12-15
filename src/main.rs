@@ -37,6 +37,7 @@ mod prefs;
 mod pron;
 mod pronbox;
 mod pronpaste;
+mod pronscan;
 mod recents;
 mod scroll;
 mod search;

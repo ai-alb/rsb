@@ -499,7 +499,10 @@ fn perform(
 }
 
 /// The runtime of the first folder used stays loaded until the app closes.
-fn environment(dll: &Path) -> Result<&'static Environment, String> {
+pub(crate) fn environment(dll: &Path) -> Result<&'static Environment, String> {
+    // The reading thread and the word scan (`pronscan.rs`) may both ask first: one loads, the other waits.
+    static LOADING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = LOADING.lock();
     if let Some(env) = ENV.get() {
         return Ok(env);
     }

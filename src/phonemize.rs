@@ -301,6 +301,11 @@ impl Phonemizer {
         Ok(Phonemizer { lexicon: Lexicon::load(gold, silver)?, tags: Tags::load(tags)? })
     }
 
+    /// A dictionary answers the word (`Lexicon::knows`).
+    pub fn knows(&self, word: &str) -> bool {
+        self.lexicon.knows(&plain_letters(word))
+    }
+
     /// The tokens of the text with their tags: the rule tag, or the perceptron's for a word it knows (html `tokenize` of the class).
     /// `fold`: the sentence is in capitals only. Not in the html: the tags are guessed from the words in lower case (a word of more
     /// than one letter), else every such word is a name (`ARRIVED` read letter by letter). The tokens keep their own letters.

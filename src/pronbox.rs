@@ -2,9 +2,10 @@
 //! Not in the html, which has one text box in the read aloud dialog; the panel looks like its search panel (CSS 148-160), the
 //! tabs like the contents tabs (50-53). One row per rule, `word | spoken as | x`, for this book or for all books. A row with a
 //! fault is marked and not saved. `LLM paste` adds the rules of an LLM answer (existing words win), `Undo last paste` takes
-//! them out again.
+//! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`).
 
 use std::collections::HashSet;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, Stroke, StrokeKind};
 
@@ -12,6 +13,7 @@ use crate::db::Db;
 use crate::g2p::{self, Json};
 use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
+use crate::pronscan::{self, Scan};
 use crate::{library, pron, pronpaste, widgets};
 
 /// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
@@ -58,6 +60,10 @@ pub struct PronBox {
     undo: Vec<u64>,
     /// What the last paste or undo did, shown under the buttons.
     note: String,
+    /// The word scan of `LLM copy` while it runs.
+    scan: Option<Receiver<Result<Scan, String>>>,
+    /// `LLM copy` was pressed: the app starts the scan, it has the book.
+    copy_asked: bool,
 }
 
 /// The phonemes of the voice in `folder`.
@@ -120,6 +126,40 @@ impl PronBox {
         }
     }
 
+    /// `LLM copy` was pressed since the last call.
+    pub fn take_copy(&mut self) -> bool {
+        std::mem::take(&mut self.copy_asked)
+    }
+
+    /// The word scan has started.
+    pub fn scanning(&mut self, job: Receiver<Result<Scan, String>>) {
+        self.scan = Some(job);
+        self.note = "Looking over the words of the book\u{2026}".to_owned();
+    }
+
+    /// The word scan has ended: the prompt goes on the clipboard, its words are kept for the answer.
+    fn scanned(&mut self, ctx: &egui::Context, db: Option<&Db>) -> Result<(), String> {
+        let Some(job) = &self.scan else { return Ok(()) };
+        let found = match job.try_recv() {
+            Err(TryRecvError::Empty) => return Ok(()),
+            Err(TryRecvError::Disconnected) => Err("the scan stopped".to_owned()),
+            Ok(found) => found,
+        };
+        self.scan = None;
+        self.note = match found {
+            Err(e) => format!("Cannot look over the words: {e}"),
+            Ok(found) if found.words.is_empty() => "No words left to check in this book.".to_owned(),
+            Ok(found) => {
+                if let Some(db) = db {
+                    pronscan::keep_batch(db, &found.words)?;
+                }
+                ctx.copy_text(found.prompt);
+                format!("Copied {} of {} words to check. Paste into an LLM, copy its answer, press LLM paste.", found.words.len(), found.total)
+            }
+        };
+        Ok(())
+    }
+
     /// Writes the list if it changed: the rows with both sides filled and no fault. True when it was written.
     pub fn save(&mut self, db: Option<&Db>) -> Result<bool, String> {
         let (true, Some(db), Some(key)) = (self.dirty, db, self.key.as_deref()) else { return Ok(false) };
@@ -157,19 +197,25 @@ impl PronBox {
     }
 
     /// Adds the rules of an LLM answer to the list on show: one line per word, a word that is there already keeps its rule (yours
-    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_paste`).
-    fn paste(&mut self, text: &str) {
-        let lines = pronpaste::answer_lines(text);
-        if lines.is_empty() {
-            self.note = "Nothing to add: the text has no lines like word = spoken as.".to_owned();
-            return;
+    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_paste`). A whole
+    /// answer (with `END`) also marks the other words of the last copy as checked.
+    fn paste(&mut self, text: &str, db: Option<&Db>) -> Result<(), String> {
+        if text.trim_start().starts_with(pronscan::HEADER) {
+            self.note = "That is the prompt. Copy the answer of the LLM, then press LLM paste.".to_owned();
+            return Ok(());
         }
-        let name = |w: &str| w.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        let mut have: HashSet<String> = self.rows.iter().map(|r| name(&r.word)).collect();
+        let lines = pronpaste::answer_lines(text);
+        let ended = pronpaste::ended(text);
+        if lines.is_empty() && !ended {
+            self.note = "Nothing to add: the text has no lines like word = spoken as.".to_owned();
+            return Ok(());
+        }
+        let answered: HashSet<String> = lines.iter().map(|(word, _)| pronscan::name(word)).collect();
+        let mut have: HashSet<String> = self.rows.iter().map(|r| pronscan::name(&r.word)).collect();
         let (mut added, mut there, mut refused) = (Vec::new(), 0usize, 0usize);
         let mut first: Option<String> = None;
         for (word, said) in lines {
-            let key = name(&word);
+            let key = pronscan::name(&word);
             if have.contains(&key) {
                 there += 1;
                 continue;
@@ -206,7 +252,14 @@ impl PronBox {
         if let Some(first) = first {
             note.push_str(&format!(" First refused: {first}"));
         }
+        if let Some(db) = db.filter(|_| ended) {
+            let right = pronscan::mark_checked(db, &answered)?;
+            if right > 0 {
+                note.push_str(&format!(" {right} other copied words marked as checked."));
+            }
+        }
         self.note = note;
+        Ok(())
     }
 
     /// Takes out the rows that the last paste added (those still on the list).
@@ -222,6 +275,8 @@ impl PronBox {
     /// Shows the panel from `from` (lower edge of the bar) downwards, at the right edge. `book`: the path of the open book.
     /// True when the stored list changed.
     pub fn show(&mut self, ctx: &egui::Context, from: f32, db: Option<&Db>, book: Option<&str>, icons: &Icons, colors: &Colors) -> Result<bool, String> {
+        // Also while the panel is shut: the copy was asked for.
+        self.scanned(ctx, db)?;
         if !self.open {
             self.rect = None;
             return Ok(false);
@@ -241,7 +296,7 @@ impl PronBox {
         if let Some(text) = pasted {
             let asked = self.waiting.take().is_some_and(|t| t.elapsed().as_secs() < 5);
             if (asked || (self.hovered(ctx) && ctx.memory(|m| m.focused().is_none()))) && self.key.is_some() {
-                self.paste(&text);
+                self.paste(&text, db)?;
             }
         }
         if self.waiting.is_some_and(|t| t.elapsed().as_secs() >= 5) {
@@ -263,6 +318,7 @@ impl PronBox {
         let count = self.rows.iter().filter(|r| !r.word.trim().is_empty() && !r.said.trim().is_empty()).count();
         let (mut close, mut add, mut remove, mut typing, mut tab) = (false, false, None, false, self.all);
         let (mut ask, mut undo_click, can_undo, note) = (false, false, !self.undo.is_empty(), self.note.clone());
+        let (mut copy, scanning) = (false, self.scan.is_some());
         let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -337,20 +393,27 @@ impl PronBox {
                 if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
                     add = true;
                 }
-                // The LLM buttons (layout A, user 2026-12-15): paste an answer, and take the last paste out again.
+                // The LLM buttons (layout A, user 2026-12-15): copy the words to check, paste the answer, take the last paste out.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    let half = (inner - GAP) / 2.0;
-                    let pad = egui::vec2(10.0 * ZOOM, 5.0 * ZOOM);
-                    if widgets::button(ui, "LLM paste", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                    // The third button has the longest name.
+                    let room = inner - 2.0 * GAP;
+                    let (short, long) = (room * 0.3, room * 0.4);
+                    let pad = egui::vec2(6.0 * ZOOM, 5.0 * ZOOM);
+                    if scanning {
+                        faded(ui, "Working\u{2026}", widgets::font(TEXT), pad, short, colors);
+                    } else if widgets::button(ui, "LLM copy", widgets::font(TEXT), pad, RADIUS, Some(short), colors.bg, colors.border, colors.fg).clicked() {
+                        copy = true;
+                    }
+                    if widgets::button(ui, "LLM paste", widgets::font(TEXT), pad, RADIUS, Some(short), colors.bg, colors.border, colors.fg).clicked() {
                         ask = true;
                     }
                     if can_undo {
-                        if widgets::button(ui, "Undo last paste", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                        if widgets::button(ui, "Undo last paste", widgets::font(TEXT), pad, RADIUS, Some(long), colors.bg, colors.border, colors.fg).clicked() {
                             undo_click = true;
                         }
                     } else {
-                        faded(ui, "Undo last paste", widgets::font(TEXT), pad, half, colors);
+                        faded(ui, "Undo last paste", widgets::font(TEXT), pad, long, colors);
                     }
                 });
                 if !note.is_empty() {
@@ -361,6 +424,10 @@ impl PronBox {
             });
         });
         self.rect = Some(area.response.rect);
+        if copy {
+            self.copy_asked = true;
+            ctx.request_repaint();
+        }
         if ask {
             self.waiting = Some(std::time::Instant::now());
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);

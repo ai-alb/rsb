@@ -202,6 +202,9 @@ impl eframe::App for App {
         if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
             let changed = self.pronbox.show(ui.ctx(), top_bar.bottom, self.db.as_ref(), self.path.as_deref(), icons, &colors);
             self.pron_changed(changed);
+            if self.pronbox.take_copy() {
+                self.scan_words(ui.ctx());
+            }
         }
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {

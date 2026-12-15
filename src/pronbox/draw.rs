@@ -79,7 +79,7 @@ impl PronBox {
         let undo_label = if self.imported { "Undo last import" } else { "Undo last paste" };
         let (mut ask, mut undo_click, note) = (false, false, self.note.clone());
         let (mut pick, mut export, mut keep, mut theirs, asking) = (false, false, false, false, !self.differ.is_empty());
-        let (mut copy, scanning) = (false, self.scan.is_some());
+        let (mut copy, mut prompt, scanning) = (false, false, self.scan.is_some());
         // The row whose word is being typed (not counted yet), and a clicked count.
         let (mut editing, mut go) = (None, None);
         // A pressed play button: its row and word.
@@ -210,6 +210,10 @@ impl PronBox {
                 if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
                     add = true;
                 }
+                // The rules of the prompt alone: copied once per LLM chat, the words (`P`, row `LLM`) follow.
+                if widgets::button(ui, "Copy prompt", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
+                    prompt = true;
+                }
                 // The LLM buttons (layout A): copy the words to check, paste the answer, take the last one out.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
@@ -291,6 +295,10 @@ impl PronBox {
         }
         if copy {
             self.copy_asked = true;
+            ctx.request_repaint();
+        }
+        if prompt {
+            self.prompt_asked = true;
             ctx.request_repaint();
         }
         if ask {

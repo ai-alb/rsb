@@ -374,13 +374,18 @@ several words.\n\
 Example: Jiho = /ʤˈiːhQ/\n\n\
 Words (word | times | guess | sentence):\n";
 
-/// The prompt for an LLM: its rules, then one row (word | times | guess | sentence) for each of `found` (key, word as written,
-/// times, sentence).
-fn prompt_for(folder: &Path, phonemizer: &Phonemizer, found: &[(String, String, usize, String)]) -> Result<String, String> {
+/// The prompt of an LLM chat alone: its rules, no words (the `L` key, the menu and the panel button).
+pub fn prompt_text() -> String {
+    format!("{HEADER}\n{RULES}")
+}
+
+/// The rows (word | times | guess | sentence) for each of `found` (key, word as written, times, sentence), after the rules of the
+/// prompt when `with_prompt` (the scan of the whole book), alone when one word is copied (the rules were copied once).
+fn prompt_for(folder: &Path, phonemizer: &Phonemizer, found: &[(String, String, usize, String)], with_prompt: bool) -> Result<String, String> {
     let [dll, _model, _config, _gold, _silver, names_model, names_json, _tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let mut names = Names::load(voice::environment(&dll)?, &names_model, &read(&names_json)?)?;
-    let mut prompt = format!("{HEADER}\n{RULES}");
+    let mut prompt = if with_prompt { prompt_text() } else { String::new() };
     for (_, written, count, example) in found {
         let guess = phonemizer.phonemize(written, &[], Some(&mut names));
         prompt.push_str(&format!("{written} | {count} | /{}/ | {example}\n", guess.trim()));
@@ -413,7 +418,7 @@ fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Resu
     if found.is_empty() {
         return Ok(Scan { prompt: String::new(), words: Vec::new(), total });
     }
-    let prompt = prompt_for(folder, &phonemizer, &found)?;
+    let prompt = prompt_for(folder, &phonemizer, &found, true)?;
     Ok(Scan { prompt, words: found.into_iter().map(|f| f.0).collect(), total })
 }
 
@@ -477,7 +482,7 @@ fn find(texts: &[(bool, String)], phrase: &[String]) -> (usize, String) {
     (count, first)
 }
 
-/// The prompt of one selected word (or up to `MOST_WORDS`): its row has the times and the first sentence of the book.
+/// The row of one selected word (or up to `MOST_WORDS`), without the rules: it has the times and the first sentence of the book.
 fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String], written: Option<String>) -> Result<Scan, String> {
     let [_dll, _model, _config, gold, silver, _names_model, _names_json, tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
@@ -487,11 +492,12 @@ fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String], written: Opti
     // A row's word goes in as written (`Dr. Wu`), so that the answer finds the row.
     let written = written.unwrap_or_else(|| phrase.join(" "));
     let found = vec![(name(&written), written, count.max(1), sentence)];
-    Ok(Scan { prompt: prompt_for(folder, &phonemizer, &found)?, words: Vec::new(), total: 1 })
+    Ok(Scan { prompt: prompt_for(folder, &phonemizer, &found, false)?, words: Vec::new(), total: 1 })
 }
 
 impl App {
-    /// `LLM copy` of the right-click menu: the selected word, with its sentence in the book, goes on the clipboard as a prompt.
+    /// `LLM word` (right-click menu, `P`, the `LLM` button of a row): the row of the selected word, with its sentence in the book,
+    /// goes on the clipboard. The rules are copied apart (`copy_prompt`).
     pub fn word_copy(&mut self, ctx: &egui::Context, selection: &str, written: Option<&str>) {
         let Some(book) = &self.book else { return };
         if book.partial {
@@ -519,7 +525,13 @@ impl App {
         self.message = Some(("Looking up the word\u{2026}".to_owned(), Instant::now()));
     }
 
-    /// Once a frame: the lookup of `word_copy` has ended, and the prompt goes on the clipboard.
+    /// The prompt alone goes on the clipboard: paste it once at the start of an LLM chat, then the words.
+    pub fn copy_prompt(&mut self, ctx: &egui::Context) {
+        ctx.copy_text(prompt_text());
+        self.message = Some(("Copied the prompt. Paste it once into the LLM chat, then the words.".to_owned(), Instant::now()));
+    }
+
+    /// Once a frame: the lookup of `word_copy` has ended, and the row goes on the clipboard.
     pub fn word_copied(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.word_job else { return };
         let result = match job.try_recv() {
@@ -535,7 +547,7 @@ impl App {
                 Err(e) => e,
                 Ok(()) => {
                     ctx.copy_text(found.prompt);
-                    "Copied the word with a prompt. Paste into an LLM, then LLM paste in the pronunciation list.".to_owned()
+                    "Copied the word. Paste it into the LLM chat, then LLM paste in the pronunciation list.".to_owned()
                 }
             },
         };

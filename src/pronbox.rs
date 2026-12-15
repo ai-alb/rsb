@@ -82,6 +82,8 @@ pub struct PronBox {
     scan: Option<Receiver<Result<Scan, String>>>,
     /// `LLM copy` was pressed: the app starts the scan, it has the book.
     copy_asked: bool,
+    /// `Copy prompt` was pressed: the app puts the rules of the prompt on the clipboard.
+    prompt_asked: bool,
 }
 
 /// The phonemes of the voice in `folder`.
@@ -171,6 +173,17 @@ impl PronBox {
     /// No sample plays (any more).
     pub fn played(&mut self) {
         self.playing = None;
+    }
+
+    /// The answer of the next `LLM paste` is for `word` (its row was just copied).
+    pub fn asking(&mut self, word: &str) {
+        self.asked = Some(pronscan::name(word));
+        self.note = format!("LLM paste puts the answer in the row of {}.", word.trim());
+    }
+
+    /// The `Copy prompt` button was pressed since the last call.
+    pub fn take_prompt(&mut self) -> bool {
+        std::mem::take(&mut self.prompt_asked)
     }
 
     /// A pressed `LLM` button of a row, once.

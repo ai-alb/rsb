@@ -40,6 +40,7 @@ impl eframe::App for App {
         let (k_contents, k_bookmark, k_search, k_next, k_prev) = (key(keys::Action::Contents), key(keys::Action::Bookmark), key(keys::Action::Search), key(keys::Action::NextHit), key(keys::Action::PrevHit));
         let k_define = key(keys::Action::Define);
         let k_add = key(keys::Action::AddWord);
+        let k_prompt = key(keys::Action::LlmPrompt);
         let (k_read, k_stop, k_sentence_back, k_sentence_next) = (key(keys::Action::ReadAloud), key(keys::Action::StopReading), key(keys::Action::PrevSentence), key(keys::Action::NextSentence));
         let (k_back, k_recents, k_full, k_quit, k_settings) = (key(keys::Action::Back), key(keys::Action::Recents), key(keys::Action::Fullscreen), key(keys::Action::Quit), key(keys::Action::Settings));
         // Recent books over the open book, the contents panel.
@@ -75,10 +76,15 @@ impl eframe::App for App {
             self.add_asked = k_add;
             define::ask(ui.ctx());
         }
+        if !self.on_shelf() && k_prompt {
+            self.copy_prompt(ui.ctx());
+        }
         if let Some(text) = define::answer(ui.ctx()) {
             let text = self.clean_selection(&text);
             if std::mem::take(&mut self.add_asked) {
-                self.add_word(&text);
+                if let Some(word) = self.add_word(&text) {
+                    self.word_copy(ui.ctx(), &word, Some(&word));
+                }
             } else if let Some(url) = define::url(&text) {
                 if let Err(e) = define::open(&url) {
                     self.message = Some((format!("Cannot open the browser: {e}"), Instant::now()));
@@ -217,6 +223,9 @@ impl eframe::App for App {
             self.pron_changed(changed);
             if self.pronbox.take_copy() {
                 self.scan_words(ui.ctx());
+            }
+            if self.pronbox.take_prompt() {
+                self.copy_prompt(ui.ctx());
             }
             if let Some(word) = self.pronbox.take_row_copy() {
                 self.word_copy(ui.ctx(), &word, Some(&word));
@@ -430,6 +439,7 @@ impl eframe::App for App {
             match pick {
                 copymenu::Pick::Copy => ui.ctx().copy_text(text),
                 copymenu::Pick::Llm => self.word_copy(ui.ctx(), &text, None),
+                copymenu::Pick::Prompt => self.copy_prompt(ui.ctx()),
                 copymenu::Pick::Define => {
                     if let Some(url) = define::url(&text) {
                         if let Err(e) = define::open(&url) {

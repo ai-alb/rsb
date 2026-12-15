@@ -15,6 +15,7 @@ pub enum Action {
     PrevHit,
     Define,
     AddWord,
+    LlmPrompt,
     ReadAloud,
     StopReading,
     PrevSentence,
@@ -26,7 +27,7 @@ pub enum Action {
     Settings,
 }
 
-pub const COUNT: usize = 16;
+pub const COUNT: usize = 17;
 
 /// In the order of the key editor; the position of an action is its number (`as usize`).
 pub const ALL: [Action; COUNT] = [
@@ -37,6 +38,7 @@ pub const ALL: [Action; COUNT] = [
     Action::PrevHit,
     Action::Define,
     Action::AddWord,
+    Action::LlmPrompt,
     Action::ReadAloud,
     Action::StopReading,
     Action::PrevSentence,
@@ -57,7 +59,8 @@ impl Action {
             Action::NextHit => "Next hit",
             Action::PrevHit => "Previous hit",
             Action::Define => "Define selected word",
-            Action::AddWord => "Add to pronunciation",
+            Action::AddWord => "Add to pronunciation, copy word",
+            Action::LlmPrompt => "Copy LLM prompt",
             Action::ReadAloud => "Read aloud, pause",
             Action::StopReading => "Stop reading",
             Action::PrevSentence => "Previous sentence",
@@ -80,6 +83,7 @@ impl Action {
             Action::PrevHit => "key_prev_hit",
             Action::Define => "key_define",
             Action::AddWord => "key_add_word",
+            Action::LlmPrompt => "key_llm_prompt",
             Action::ReadAloud => "key_read",
             Action::StopReading => "key_stop_reading",
             Action::PrevSentence => "key_prev_sentence",
@@ -116,6 +120,7 @@ const DEFAULTS: [Binding; COUNT] = [
     Binding { key: Key::N, ctrl: false, alt: false, shift: true },
     plain(Key::D),
     plain(Key::P),
+    plain(Key::L),
     plain(Key::R),
     Binding { key: Key::R, ctrl: false, alt: false, shift: true },
     plain(Key::OpenBracket),
@@ -219,10 +224,13 @@ pub fn load(read: impl Fn(&str) -> Option<String>) {
             next[action as usize] = binding;
         }
     }
-    // `P` is newer than the other actions: a user who gave it to one of them before keeps that, and this one moves.
-    let add = Action::AddWord as usize;
-    if read(Action::AddWord.db_key()).is_none() && ALL.iter().any(|&a| a != Action::AddWord && next[a as usize] == next[add]) {
-        next[add] = Binding { ctrl: true, ..next[add] };
+    // `P` and `L` are newer than the other actions: a user who gave one of them to another action before keeps that, and the
+    // new one moves.
+    for new in [Action::AddWord, Action::LlmPrompt] {
+        let at = new as usize;
+        if read(new.db_key()).is_none() && ALL.iter().any(|&a| a != new && next[a as usize] == next[at]) {
+            next[at] = Binding { ctrl: true, ..next[at] };
+        }
     }
     let clash = (1..COUNT).any(|i| next[..i].contains(&next[i]));
     *table() = if clash { DEFAULTS } else { next };

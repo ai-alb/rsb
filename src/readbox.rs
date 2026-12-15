@@ -172,11 +172,18 @@ impl App {
         self.book.as_ref().map_or_else(|| text.to_owned(), |book| crate::blank::selection(book, text))
     }
 
-    /// The add key: the selected word goes into a new row of the pronunciation list.
-    pub fn add_word(&mut self, selection: &str) {
+    /// The add key: the selected word goes into a new row of the pronunciation list. Gives the word (the app copies its row).
+    pub fn add_word(&mut self, selection: &str) -> Option<String> {
         match crate::pron::picked(selection) {
-            Some(word) => self.pronbox.add_word(&self.voice.folder(), word),
-            None => self.message = Some(("Select one to six words first.".to_owned(), Instant::now())),
+            Some(word) => {
+                self.pronbox.add_word(&self.voice.folder(), word.clone());
+                self.pronbox.asking(&word);
+                Some(word)
+            }
+            None => {
+                self.message = Some(("Select one to six words first.".to_owned(), Instant::now()));
+                None
+            }
         }
     }
 

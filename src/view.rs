@@ -148,12 +148,8 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
             ui.allocate_space(egui::vec2(width, guess)).1
         } else if let Some((n, s)) = shown {
             used.insert(n);
-            let texture = textures.entry(n).or_insert_with(|| {
-                let image = pictures::decode(&book.pictures[n].data)?;
-                Some(ui.ctx().load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR))
-            });
-            match texture {
-                Some(t) => {
+            match textures.get(ui.ctx(), n, &book.pictures[n].data) {
+                pictures::Shown::Ready(t) => {
                     let image = egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), s));
                     let white = look::white_images();
                     ui.vertical_centered(|ui| {
@@ -167,7 +163,14 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
                     .response
                     .rect
                 }
-                None => ui.allocate_space(egui::vec2(width, guess)).1,
+                // Being decoded on a thread (R54): a grey box of the picture's size.
+                pictures::Shown::Waiting => {
+                    let rect = ui.allocate_space(egui::vec2(width, guess)).1;
+                    let box_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + s.y / 2.0), s);
+                    ui.painter().rect_filled(box_rect, 2.0, text_color.gamma_multiply(0.1));
+                    rect
+                }
+                pictures::Shown::Failed => ui.allocate_space(egui::vec2(width, guess)).1,
             }
         } else if !visible && *height > 0.0 && read.as_ref().is_none_or(|(b, _)| *b != i) {
             // Height known and not on screen: nothing to lay out or paint.
@@ -267,8 +270,8 @@ pub fn show_blocks(ui: &mut egui::Ui, book: &epub::Book, heights: &mut [f32], ga
         }
     }
     galleys.retain(|i, _| (lo..hi).contains(i));
-    if textures.len() > TEXTURE_KEEP {
-        textures.retain(|n, _| used.contains(n));
+    if textures.count() > TEXTURE_KEEP {
+        textures.keep(&used);
     }
     (first.unwrap_or(lo), into, spot)
 }

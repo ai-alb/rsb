@@ -59,7 +59,6 @@ mod words;
 mod years;
 mod widgets;
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -208,7 +207,7 @@ struct Hits {
     call: Option<note::Hit>,
 }
 
-type Textures = HashMap<usize, Option<egui::TextureHandle>>;
+type Textures = pictures::Textures;
 /// Above this many textures, those off screen are dropped.
 const TEXTURE_KEEP: usize = 24;
 

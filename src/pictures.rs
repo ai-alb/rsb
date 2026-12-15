@@ -1,6 +1,8 @@
 //! JPEG and PNG (design N6). JPEG goes through `jpeg-decoder`, as in `rsp`.
 
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
+use std::sync::mpsc;
 
 use eframe::egui;
 
@@ -93,5 +95,82 @@ fn jpeg(data: &[u8]) -> Option<image::DynamicImage> {
             image::RgbImage::from_raw(w, h, rgb).map(DynamicImage::ImageRgb8)
         }
         PixelFormat::L16 => None,
+    }
+}
+
+/// At most this many pictures are decoded at the same time.
+const MAX_JOBS: usize = 2;
+
+/// Textures of the book pictures, by picture number. A picture is decoded on a thread: the window does not wait for a large one.
+#[derive(Default)]
+pub struct Textures {
+    /// Decoded pictures; `None` = could not be decoded.
+    done: HashMap<usize, Option<egui::TextureHandle>>,
+    /// Pictures being decoded.
+    wait: HashMap<usize, mpsc::Receiver<Option<egui::ColorImage>>>,
+}
+
+/// What `Textures::get` has for a picture.
+pub enum Shown<'a> {
+    Ready(&'a egui::TextureHandle),
+    Waiting,
+    Failed,
+}
+
+impl Textures {
+    /// The texture of picture `n`. Starts the decode of `data` when it has not been asked for; the thread repaints when done.
+    pub fn get(&mut self, ctx: &egui::Context, n: usize, data: &[u8]) -> Shown<'_> {
+        if let Some(rx) = self.wait.get(&n) {
+            match rx.try_recv() {
+                Ok(image) => {
+                    self.wait.remove(&n);
+                    let handle = image.map(|image| ctx.load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR));
+                    self.done.insert(n, handle);
+                }
+                Err(mpsc::TryRecvError::Empty) => return Shown::Waiting,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.wait.remove(&n);
+                    self.done.insert(n, None);
+                }
+            }
+        }
+        if !self.done.contains_key(&n) {
+            // The next frame asks again; a finished thread repaints.
+            if self.wait.len() >= MAX_JOBS {
+                return Shown::Waiting;
+            }
+            let (tx, rx) = mpsc::channel();
+            let (data, ctx) = (data.to_vec(), ctx.clone());
+            let job = move || {
+                let _ = tx.send(decode(&data));
+                ctx.request_repaint();
+            };
+            if std::thread::Builder::new().name("picture".into()).spawn(job).is_err() {
+                self.done.insert(n, None);
+                return Shown::Failed;
+            }
+            self.wait.insert(n, rx);
+            return Shown::Waiting;
+        }
+        match self.done.get(&n) {
+            Some(Some(t)) => Shown::Ready(t),
+            _ => Shown::Failed,
+        }
+    }
+
+    /// How many pictures hold a texture.
+    pub fn count(&self) -> usize {
+        self.done.len()
+    }
+
+    /// Drops every picture not in `used`; a decode not wanted any more is not collected.
+    pub fn keep(&mut self, used: &HashSet<usize>) {
+        self.done.retain(|n, _| used.contains(n));
+        self.wait.retain(|n, _| used.contains(n));
+    }
+
+    pub fn clear(&mut self) {
+        self.done.clear();
+        self.wait.clear();
     }
 }

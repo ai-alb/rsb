@@ -76,6 +76,7 @@ impl eframe::App for App {
             define::ask(ui.ctx());
         }
         if let Some(text) = define::answer(ui.ctx()) {
+            let text = self.clean_selection(&text);
             if std::mem::take(&mut self.add_asked) {
                 self.add_word(&text);
             } else if let Some(url) = define::url(&text) {
@@ -412,6 +413,7 @@ impl eframe::App for App {
         }
         // Right-click menu on selected text (`copymenu.rs`). The press was taken out of the input, the text comes one frame later.
         if let Some((at, text)) = define::menu(ui.ctx()) {
+            let text = self.clean_selection(&text);
             if !shelf && !text.trim().is_empty() {
                 self.copy_menu.open(at, text);
             }

@@ -1,6 +1,7 @@
 //! The text of a block as the voice gets it (html `ttsIsNote`, `ttsBlank`, 3345-3356): note call-outs, `[12]`, superscript digits and
-//! web addresses are left out. A left out character becomes spaces of the same byte length, so every offset in the block (word
-//! marks, a click) stays where it was.
+//! web addresses are left out; so are words of other scripts (Han, kana, Cyrillic: the voice has no sound for them, `review.md` R23),
+//! with the comma after them and the brackets they leave empty. A left out character becomes spaces of the same byte length, so
+//! every offset in the block (word marks, a click) stays where it was.
 
 use crate::css::Raise;
 use crate::epub::{Block, Book, Call, Link, Span};
@@ -54,6 +55,88 @@ fn is_super(c: char) -> bool {
     matches!(c, '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹')
 }
 
+/// A letter of the Latin script, or an accent on one: the voice reads no other.
+pub fn latin(c: char) -> bool {
+    (c.is_alphabetic() && (c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c))) || ('\u{300}'..='\u{36F}').contains(&c)
+}
+
+/// A letter of another script, or a mark of CJK text (ideographic and full width forms).
+fn foreign(c: char) -> bool {
+    (c.is_alphabetic() && !latin(c)) || ('\u{3000}'..='\u{303F}').contains(&c) || ('\u{FF00}'..='\u{FFEF}').contains(&c)
+}
+
+/// Letters of other scripts are left out, and a `,` or `;` that follows them (`(黑社會, Black Society)` is read `(Black Society)`).
+/// Then a `(` `)` or `[` `]` pair with nothing but left out text and spaces between is left out too.
+fn foreign_words(text: &str, gone: &mut [bool]) {
+    let mut after = false;
+    for (at, c) in text.char_indices() {
+        if foreign(c) {
+            cut(gone, at, at + c.len_utf8());
+            after = true;
+        } else if matches!(c, ',' | ';') && after {
+            cut(gone, at, at + 1);
+        } else if !c.is_whitespace() {
+            after = false;
+        }
+    }
+    let marks: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(at, c)) in marks.iter().enumerate() {
+        let close = match c {
+            '(' => ')',
+            '[' => ']',
+            _ => continue,
+        };
+        if gone[at] {
+            continue;
+        }
+        let mut seen = false;
+        for &(to, d) in &marks[k + 1..] {
+            if gone[to] {
+                seen = true;
+            } else if !d.is_whitespace() {
+                if d == close && seen {
+                    cut(gone, at, at + 1);
+                    cut(gone, to, to + 1);
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// The byte ranges of the note call-outs of a block.
+fn notes<'a>(book: &'a Book, block: &'a Block) -> impl Iterator<Item = (usize, usize)> + 'a {
+    block.spans.iter().filter(move |s| is_note(book, block, s)).map(|s| (s.start, s.end))
+}
+
+/// Selected text without the note call-outs of the book (egui gives the text of the screen: the mark `1` of `Society1` is in it).
+/// Each line is looked up in the blocks; the first block that has it with a call-out inside decides. No such block, or nothing
+/// left without the marks: the text as it is. Other text (links, brackets, other scripts) stays: it is the user's copy.
+pub fn selection(book: &Book, text: &str) -> String {
+    text.split('\n').map(|line| without_notes(book, line)).collect::<Vec<_>>().join("\n")
+}
+
+fn without_notes(book: &Book, line: &str) -> String {
+    // A zero width glyph stands before an indented block (`inline.rs`); it is no text of the block.
+    let probe = line.replace('\u{200B}', "");
+    if probe.trim().is_empty() {
+        return line.to_owned();
+    }
+    for block in &book.blocks {
+        let Some(from) = block.text.find(probe.as_str()) else { continue };
+        let to = from + probe.len();
+        let marks: Vec<(usize, usize)> = notes(book, block).filter(|&(a, b)| a < to && b > from).collect();
+        if marks.is_empty() {
+            continue;
+        }
+        let kept: String = block.text[from..to].char_indices().filter(|&(i, _)| !marks.iter().any(|&(a, b)| from + i >= a && from + i < b)).map(|(_, c)| c).collect();
+        if !kept.trim().is_empty() {
+            return kept;
+        }
+    }
+    line.to_owned()
+}
+
 fn cut(gone: &mut [bool], from: usize, to: usize) {
     for g in &mut gone[from..to] {
         *g = true;
@@ -64,10 +147,8 @@ fn cut(gone: &mut [bool], from: usize, to: usize) {
 pub fn spoken(book: &Book, block: &Block) -> String {
     let text = block.text.as_str();
     let mut gone = vec![false; text.len()];
-    for span in &block.spans {
-        if is_note(book, block, span) {
-            cut(&mut gone, span.start, span.end);
-        }
+    for (from, to) in notes(book, block) {
+        cut(&mut gone, from, to);
     }
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
@@ -85,6 +166,7 @@ pub fn spoken(book: &Book, block: &Block) -> String {
         }
         at += step;
     }
+    foreign_words(text, &mut gone);
     let mut out = String::with_capacity(text.len());
     for (i, c) in text.char_indices() {
         if gone[i] {

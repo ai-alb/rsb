@@ -90,11 +90,6 @@ fn joins(c: char) -> bool {
     matches!(c, '\'' | '\u{2019}' | '-')
 }
 
-/// A letter of the Latin script, or an accent on one: the voice reads no other.
-fn latin(c: char) -> bool {
-    (c.is_alphabetic() && (c < '\u{250}' || ('\u{1E00}'..='\u{1EFF}').contains(&c))) || ('\u{300}'..='\u{36F}').contains(&c)
-}
-
 /// The words of a sentence, each with whether it starts the sentence or a quotation. Words next to digits are left out, and so
 /// are words of other scripts.
 fn words(sentence: &str) -> Vec<(&str, bool)> {
@@ -130,7 +125,7 @@ fn words(sentence: &str) -> Vec<(&str, bool)> {
                 word = &word[..at];
             }
         }
-        if word.chars().all(|c| latin(c) || joins(c)) {
+        if word.chars().all(|c| blank::latin(c) || joins(c)) {
             out.push((word, opens));
         }
         opens = false;

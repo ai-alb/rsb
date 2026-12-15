@@ -160,6 +160,11 @@ impl App {
         }
     }
 
+    /// Selected text without the note marks of the book (`blank::selection`): for the add key, Copy, Define and `LLM copy`.
+    pub fn clean_selection(&self, text: &str) -> String {
+        self.book.as_ref().map_or_else(|| text.to_owned(), |book| crate::blank::selection(book, text))
+    }
+
     /// The add key: the selected word goes into a new row of the pronunciation list.
     pub fn add_word(&mut self, selection: &str) {
         match crate::pron::picked(selection) {

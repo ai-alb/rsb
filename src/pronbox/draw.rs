@@ -7,7 +7,7 @@ use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
 use crate::{library, pron, pronfile, pronscan, pronuse, widgets};
 
-use super::{fault, faults, PronBox, Row};
+use super::{faults, PronBox, Row};
 
 /// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
 const WIDTH: f32 = 380.0 * ZOOM;

@@ -36,6 +36,7 @@ mod pictures;
 mod prefs;
 mod pron;
 mod pronbox;
+mod pronfile;
 mod pronpaste;
 mod pronscan;
 mod pronuse;

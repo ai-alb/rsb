@@ -3,10 +3,11 @@
 //! Not in the html, which has one text box in the read aloud dialog; the panel looks like its search panel (CSS 148-160), the
 //! tabs like the contents tabs (50-53). One row per rule, `word | spoken as | x`, for this book or for all books. A row with a
 //! fault is marked and not saved. `LLM paste` adds the rules of an LLM answer (existing words win), `Undo last paste` takes
-//! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`). Under each row: how often the book has
-//! the word, a click goes to the first place. The add key puts the selected word in a new row (`add_word`).
+//! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`). `Import…` adds the rules of a text
+//! file (`pronfile.rs`), asking where a word has another rule there; `Export…` writes the list on show. Under each row: how
+//! often the book has the word, a click goes to the first place. The add key puts the selected word in a new row (`add_word`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Color32, Stroke, StrokeKind};
@@ -17,7 +18,7 @@ use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
 use crate::pronscan::{self, Scan};
 use crate::pronuse::{self, Uses};
-use crate::{library, pron, pronpaste, widgets};
+use crate::{library, pron, pronfile, pronpaste, widgets};
 
 /// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
 const WIDTH: f32 = 380.0 * ZOOM;
@@ -67,9 +68,17 @@ pub struct PronBox {
     known: Option<HashSet<char>>,
     /// `LLM paste` was pressed at this moment: the clipboard text arrives as a paste event a frame later.
     waiting: Option<std::time::Instant>,
-    /// The rows that the last paste added: `Undo last paste` takes them out again.
+    /// The rows that the last paste or import added: undo takes them out again.
     undo: Vec<u64>,
-    /// What the last paste or undo did, shown under the buttons.
+    /// The rows that the last import changed, with what they said before: undo puts it back.
+    replaced: Vec<(u64, String)>,
+    /// Rows that the imported file says otherwise, with what it says: waiting for `Keep mine` or `Use file`.
+    differ: Vec<(u64, String)>,
+    /// That import added nothing, so `Use file` starts a new undo.
+    fresh: bool,
+    /// The undo is that of an import, not of a paste.
+    imported: bool,
+    /// What the last paste, import, export or undo did, shown under the buttons.
     note: String,
     /// The word scan of `LLM copy` while it runs.
     scan: Option<Receiver<Result<Scan, String>>>,
@@ -203,6 +212,14 @@ impl PronBox {
     /// Writes the list if it changed: the rows with both sides filled and no fault. True when it was written.
     pub fn save(&mut self, db: Option<&Db>) -> Result<bool, String> {
         let (true, Some(db), Some(key)) = (self.dirty, db, self.key.as_deref()) else { return Ok(false) };
+        let text = self.lines();
+        db.set_setting(key, &text).map_err(|e| format!("Cannot save the pronunciation list: {e}"))?;
+        self.dirty = false;
+        Ok(true)
+    }
+
+    /// The list as text, one rule per line: the rows with both sides filled and no fault.
+    fn lines(&self) -> String {
         let faults = faults(&self.rows, self.known.as_ref());
         let mut text = String::new();
         for (row, fault) in self.rows.iter().zip(faults) {
@@ -212,9 +229,7 @@ impl PronBox {
                 text.push_str(&format!("{word} = {said}\n"));
             }
         }
-        db.set_setting(key, &text).map_err(|e| format!("Cannot save the pronunciation list: {e}"))?;
-        self.dirty = false;
-        Ok(true)
+        text
     }
 
     /// Reads the list of `key` into the rows.
@@ -224,6 +239,8 @@ impl PronBox {
         self.dirty = false;
         self.focus = None;
         self.undo.clear();
+        self.replaced.clear();
+        self.differ.clear();
         self.note.clear();
         let Some(db) = db else { return Ok(()) };
         // Not read: the key stays unset, so that nothing is written over the stored list.
@@ -237,7 +254,7 @@ impl PronBox {
     }
 
     /// Adds the rules of an LLM answer to the list on show: one line per word, a word that is there already keeps its rule (yours
-    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_paste`). A whole
+    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_last`). A whole
     /// answer (with `END`) also marks the other words of the last copy as checked.
     fn paste(&mut self, text: &str, db: Option<&Db>) -> Result<(), String> {
         if text.trim_start().starts_with(pronscan::HEADER) {
@@ -250,6 +267,8 @@ impl PronBox {
             self.note = "Nothing to add: the text has no lines like word = spoken as.".to_owned();
             return Ok(());
         }
+        // A paste ends the question of an import: its undo must not mix with that of the paste.
+        self.differ.clear();
         let answered: HashSet<String> = lines.iter().map(|(word, _)| pronscan::name(word)).collect();
         let mut have: HashSet<String> = self.rows.iter().map(|r| pronscan::name(&r.word)).collect();
         let (mut added, mut there, mut refused, mut unsure) = (Vec::new(), 0usize, 0usize, 0usize);
@@ -277,6 +296,8 @@ impl PronBox {
         let count = added.len();
         if count > 0 {
             self.undo.clear();
+            self.replaced.clear();
+            self.imported = false;
             for (word, said) in added {
                 self.next += 1;
                 self.undo.push(self.next);
@@ -309,14 +330,140 @@ impl PronBox {
         Ok(())
     }
 
-    /// Takes out the rows that the last paste added (those still on the list).
-    fn undo_paste(&mut self) {
+    /// Adds the rules of an imported file to the list on show. A new word is added, a row without "spoken as" is filled, the
+    /// same rule is left, a line with a fault is refused. A word with another rule here waits for `Keep mine` / `Use file`.
+    fn import(&mut self, text: &str) {
+        let rules = pron::parse(text);
+        if rules.is_empty() {
+            self.note = "Nothing to add: the file has no lines like word = spoken as.".to_owned();
+            return;
+        }
+        let mut have: HashMap<String, (u64, String)> = HashMap::new();
+        for row in &self.rows {
+            have.entry(pronscan::name(&row.word)).or_insert_with(|| (row.id, row.said.trim().to_owned()));
+        }
+        let mut seen = HashSet::new();
+        let (mut add, mut fill, mut differ) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut there, mut refused) = (0usize, 0usize);
+        // The first refused line and the first word that differs, for the note.
+        let (mut first, mut example): (Option<String>, Option<String>) = (None, None);
+        for (word, said) in rules {
+            let key = pronscan::name(&word);
+            // The file has the word twice: its first line counts.
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let mine = have.get(&key);
+            if mine.is_some_and(|(_, now)| *now == said) {
+                there += 1;
+                continue;
+            }
+            if let Some(why) = fault(&word, &said, self.known.as_ref()) {
+                refused += 1;
+                if first.is_none() {
+                    first = Some(format!("{word} ({why})"));
+                }
+                continue;
+            }
+            match mine {
+                None => add.push((word, said)),
+                Some((id, now)) if now.is_empty() => fill.push((*id, said)),
+                Some((id, now)) => {
+                    if example.is_none() {
+                        example = Some(format!("{word}: yours {now}, file {said}"));
+                    }
+                    differ.push((*id, said));
+                }
+            }
+        }
+        let count = add.len() + fill.len();
+        if count > 0 {
+            self.undo.clear();
+            self.replaced.clear();
+            self.imported = true;
+            for (word, said) in add {
+                self.next += 1;
+                self.undo.push(self.next);
+                self.rows.push(Row { id: self.next, word, said });
+            }
+            for (id, said) in fill {
+                if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
+                    self.replaced.push((id, std::mem::replace(&mut row.said, said)));
+                }
+            }
+            self.dirty = true;
+            self.filter.clear();
+        }
+        let mut note = format!("Added {count} {}", if count == 1 { "rule" } else { "rules" });
+        if there > 0 {
+            note.push_str(&format!(", {there} already there"));
+        }
+        if refused > 0 {
+            note.push_str(&format!(", refused {refused}"));
+        }
+        note.push('.');
+        if let Some(example) = example {
+            note.push_str(&format!(" {} with another rule here, first {example}.", differ.len()));
+        } else if let Some(first) = first {
+            note.push_str(&format!(" First refused: {first}"));
+        }
+        self.fresh = count == 0;
+        self.differ = differ;
+        self.note = note;
+    }
+
+    /// `Use file`: the rows that differ take what the imported file says.
+    fn use_file(&mut self) {
+        if std::mem::take(&mut self.fresh) {
+            self.undo.clear();
+            self.replaced.clear();
+        }
+        let mut count = 0usize;
+        for (id, said) in std::mem::take(&mut self.differ) {
+            if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
+                self.replaced.push((id, std::mem::replace(&mut row.said, said)));
+                count += 1;
+            }
+        }
+        self.imported = true;
+        self.dirty |= count > 0;
+        self.note = format!("Changed {count} {} to the file's.", if count == 1 { "rule" } else { "rules" });
+    }
+
+    /// `Export…`: the list on show goes to a file the user names. `book`: the book whose list it is.
+    fn export(&mut self, book: Option<&str>) {
+        let lines = self.lines();
+        if lines.is_empty() {
+            self.note = "No pronunciation rules to export.".to_owned();
+            return;
+        }
+        let count = lines.lines().count();
+        match pronfile::save(book, &lines) {
+            None => {}
+            Some(Ok(())) => self.note = format!("Exported {count} {}.", if count == 1 { "rule" } else { "rules" }),
+            Some(Err(e)) => self.note = e,
+        }
+    }
+
+    /// Takes out what the last paste or import added and puts back what it changed (rows still on the list).
+    fn undo_last(&mut self) {
+        let mut back = 0usize;
+        for (id, said) in std::mem::take(&mut self.replaced) {
+            if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
+                row.said = said;
+                back += 1;
+            }
+        }
         let ids: HashSet<u64> = std::mem::take(&mut self.undo).into_iter().collect();
         let before = self.rows.len();
         self.rows.retain(|r| !ids.contains(&r.id));
         let gone = before - self.rows.len();
-        self.dirty |= gone > 0;
+        self.differ.clear();
+        self.dirty |= gone > 0 || back > 0;
         self.note = format!("Removed {gone} {}.", if gone == 1 { "rule" } else { "rules" });
+        if back > 0 {
+            self.note.push_str(&format!(" Put back {back}."));
+        }
     }
 
     /// Shows the panel from `from` (lower edge of the bar) downwards, at the right edge. `book`: the path of the open book.
@@ -370,7 +517,10 @@ impl PronBox {
         let faults = faults(&self.rows, self.known.as_ref());
         let count = self.rows.iter().filter(|r| !r.word.trim().is_empty() && !r.said.trim().is_empty()).count();
         let (mut close, mut add, mut remove, mut typing, mut tab) = (false, false, None, false, self.all);
-        let (mut ask, mut undo_click, can_undo, note) = (false, false, !self.undo.is_empty(), self.note.clone());
+        let can_undo = !self.undo.is_empty() || !self.replaced.is_empty();
+        let undo_label = if self.imported { "Undo last import" } else { "Undo last paste" };
+        let (mut ask, mut undo_click, note) = (false, false, self.note.clone());
+        let (mut pick, mut export, mut keep, mut theirs, asking) = (false, false, false, false, !self.differ.is_empty());
         let (mut copy, scanning) = (false, self.scan.is_some());
         // The row whose word is being typed (not counted yet), and a clicked count.
         let (mut editing, mut go) = (None, None);
@@ -405,8 +555,10 @@ impl PronBox {
                 typing |= field(ui, egui::Id::unique("pronunciation filter"), &mut self.filter, "Filter\u{2026}", inner, colors.fg, colors).has_focus();
                 let line = format!("{count} {}", if count == 1 { "rule" } else { "rules" });
                 library::put(ui, &line, widgets::font(SMALL), inner, 1, colors.fg.gamma_multiply(0.7));
-                // The rows. The height left for them: the rows above and the buttons, note and hint below take about 300.
-                let list = (room - 300.0 * ZOOM).max(80.0);
+                // The rows. The height left for them: the rows above and the buttons, note and hint below take about 336, and 36
+                // more while an import asks.
+                let below = if asking { 372.0 } else { 336.0 };
+                let list = (room - below * ZOOM).max(80.0);
                 let filter = self.filter.trim().to_lowercase();
                 egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
                     // Room for the scroll bar is kept, so that the close box is never under it.
@@ -467,7 +619,7 @@ impl PronBox {
                 if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
                     add = true;
                 }
-                // The LLM buttons (layout A, user 2026-12-15): copy the words to check, paste the answer, take the last paste out.
+                // The LLM buttons (layout A, user 2026-12-15): copy the words to check, paste the answer, take the last one out.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     // The third button has the longest name.
@@ -483,15 +635,40 @@ impl PronBox {
                         ask = true;
                     }
                     if can_undo {
-                        if widgets::button(ui, "Undo last paste", widgets::font(TEXT), pad, RADIUS, Some(long), colors.bg, colors.border, colors.fg).clicked() {
+                        if widgets::button(ui, undo_label, widgets::font(TEXT), pad, RADIUS, Some(long), colors.bg, colors.border, colors.fg).clicked() {
                             undo_click = true;
                         }
                     } else {
-                        faded(ui, "Undo last paste", widgets::font(TEXT), pad, long, colors);
+                        faded(ui, undo_label, widgets::font(TEXT), pad, long, colors);
+                    }
+                });
+                // The file buttons, on a row of their own (user 2026-12-15).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    let half = (inner - GAP) / 2.0;
+                    let pad = egui::vec2(6.0 * ZOOM, 5.0 * ZOOM);
+                    if widgets::button(ui, "Import\u{2026}", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                        pick = true;
+                    }
+                    if widgets::button(ui, "Export\u{2026}", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                        export = true;
                     }
                 });
                 if !note.is_empty() {
                     library::put(ui, &note, widgets::font(11.0 * ZOOM), inner, 3, colors.fg.gamma_multiply(0.85));
+                }
+                if asking {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        let half = (inner - GAP) / 2.0;
+                        let pad = egui::vec2(6.0 * ZOOM, 5.0 * ZOOM);
+                        if widgets::button(ui, "Keep mine", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                            keep = true;
+                        }
+                        if widgets::button(ui, "Use file", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                            theirs = true;
+                        }
+                    });
                 }
                 let hint = "A word or several, then how to say it: spelled as it sounds, or phonemes as /\u{2026}/.";
                 library::put(ui, hint, widgets::font(11.0 * ZOOM), inner, 3, colors.fg.gamma_multiply(0.7));
@@ -522,8 +699,29 @@ impl PronBox {
             self.waiting = Some(std::time::Instant::now());
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
-        if undo_click && !self.undo.is_empty() {
-            self.undo_paste();
+        if undo_click && can_undo {
+            self.undo_last();
+            ctx.request_repaint();
+        }
+        if keep {
+            self.differ.clear();
+            self.note = "Kept yours.".to_owned();
+            ctx.request_repaint();
+        }
+        if theirs {
+            self.use_file();
+            ctx.request_repaint();
+        }
+        if pick && self.key.is_some() {
+            match pronfile::pick() {
+                None => {}
+                Some(Ok(text)) => self.import(&text),
+                Some(Err(e)) => self.note = e,
+            }
+            ctx.request_repaint();
+        }
+        if export && self.key.is_some() {
+            self.export(book.filter(|_| !self.all));
             ctx.request_repaint();
         }
         if let Some(id) = remove {

@@ -85,6 +85,11 @@ impl eframe::App for App {
                 }
             }
         }
+        // Ctrl+C: the clipboard gets the selection without the note marks (user 2026-12-15). `define` took the copy out of the output.
+        if let Some(text) = define::copied(ui.ctx()) {
+            let text = self.clean_selection(&text);
+            ui.ctx().copy_text(text);
+        }
         // Search: opens the panel. Next hit / previous hit while the panel is open.
         if !self.on_shelf() && k_search {
             self.search.open_panel_if(self.book.is_some());

@@ -2,6 +2,7 @@
 //! egui does not hand out the selected text. It puts it in a copy command only when it sees a copy event. So `D` sends
 //! one copy event, and this plugin takes the text out of the output before it reaches the clipboard: the user's
 //! clipboard stays as it was. The text arrives one frame later (`answer`). A right press is handled the same way (`menu`).
+//! A copy by the user (Ctrl+C) is taken out the same way and put back one frame later without the note marks (`copied`).
 
 use eframe::egui;
 
@@ -12,6 +13,19 @@ struct Capture {
     text: Option<String>,
     /// Where a right press was taken out of the input: the answer is for the right-click menu (`copymenu.rs`), not for `D`.
     at: Option<egui::Pos2>,
+    /// The input of this frame has a copy that the user made (Ctrl+C).
+    user: bool,
+    /// The text of that copy, taken out of the output: the app cleans it and copies it again (`copied`).
+    copied: Option<String>,
+}
+
+/// Takes the copy command out of `commands`: its text.
+fn take_copy(commands: &mut Vec<egui::OutputCommand>) -> Option<String> {
+    let at = commands.iter().position(|c| matches!(c, egui::OutputCommand::CopyText(_)))?;
+    match commands.remove(at) {
+        egui::OutputCommand::CopyText(text) => Some(text),
+        _ => None,
+    }
 }
 
 impl egui::Plugin for Capture {
@@ -22,6 +36,8 @@ impl egui::Plugin for Capture {
     /// A right press is taken out of the input, with its release: egui would end the selection on it (any button). In its place goes
     /// one copy event, so that the selected text is in the output of this frame.
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // Before the copy of a right press is added: this one is the user's.
+        self.user = input.events.iter().any(|e| matches!(e, egui::Event::Copy));
         let mut pressed = None;
         input.events.retain(|e| match e {
             egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: down, .. } => {
@@ -39,19 +55,20 @@ impl egui::Plugin for Capture {
         }
     }
 
-    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let user = std::mem::take(&mut self.user);
         if !self.armed {
+            // Ctrl+C: not in a text box (its text is its own). The text goes back to the clipboard one frame later, cleaned.
+            if user && !ctx.text_edit_focused() {
+                if let Some(text) = take_copy(&mut output.platform_output.commands) {
+                    self.copied = Some(text);
+                    ctx.request_repaint();
+                }
+            }
             return;
         }
         self.armed = false;
-        let mut text = String::new();
-        let commands = &mut output.platform_output.commands;
-        if let Some(at) = commands.iter().position(|c| matches!(c, egui::OutputCommand::CopyText(_))) {
-            if let egui::OutputCommand::CopyText(copied) = commands.remove(at) {
-                text = copied;
-            }
-        }
-        self.text = Some(text);
+        self.text = Some(take_copy(&mut output.platform_output.commands).unwrap_or_default());
     }
 }
 
@@ -65,6 +82,11 @@ pub fn ask(ctx: &egui::Context) {
     ctx.plugin::<Capture>().lock().armed = true;
     ctx.input_mut(|i| i.events.push(egui::Event::Copy));
     ctx.request_repaint();
+}
+
+/// The text of a Ctrl+C, once. Its copy was taken out of the output, so the app has to copy it again (cleaned of the note marks).
+pub fn copied(ctx: &egui::Context) -> Option<String> {
+    ctx.plugin::<Capture>().lock().copied.take()
 }
 
 /// The selected text asked for, once. None: nothing was asked, or nothing was selected (or the right-click menu has it).

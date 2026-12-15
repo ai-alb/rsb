@@ -1,6 +1,7 @@
 //! The pronunciation list panel (`design.md` D3, row layout A): opened from the read aloud dialog. Not in the html, which has one
 //! text box in that dialog; the panel looks like its search panel (CSS 148-160), the tabs like the contents tabs (50-53). One row
-//! per rule, `word | spoken as | x`, for this book or for all books. A row with a fault is marked and not saved.
+//! per rule, `word | spoken as | x`, for this book or for all books. A row with a fault is marked and not saved. `LLM paste` adds
+//! the rules of an LLM answer (existing words win), `Undo last paste` takes them out again.
 
 use std::collections::HashSet;
 
@@ -10,7 +11,7 @@ use crate::db::Db;
 use crate::g2p::{self, Json};
 use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
-use crate::{library, pron, widgets};
+use crate::{library, pron, pronpaste, widgets};
 
 /// Panel width (html 380) and padding (12), zoomed; the gap under the bar and to the window edges.
 const WIDTH: f32 = 380.0 * ZOOM;
@@ -50,6 +51,12 @@ pub struct PronBox {
     focus: Option<u64>,
     /// The phonemes the voice has; None: its `config.json` could not be read, so none is refused.
     known: Option<HashSet<char>>,
+    /// `LLM paste` was pressed at this moment: the clipboard text arrives as a paste event a frame later.
+    waiting: Option<std::time::Instant>,
+    /// The rows that the last paste added: `Undo last paste` takes them out again.
+    undo: Vec<u64>,
+    /// What the last paste or undo did, shown under the buttons.
+    note: String,
 }
 
 /// The phonemes of the voice in `folder`.
@@ -132,6 +139,8 @@ impl PronBox {
         self.filter.clear();
         self.dirty = false;
         self.focus = None;
+        self.undo.clear();
+        self.note.clear();
         let Some(db) = db else { return Ok(()) };
         // Not read: the key stays unset, so that nothing is written over the stored list.
         let text = db.setting(&key).map_err(|e| format!("Cannot read the pronunciation list: {e}"))?.unwrap_or_default();
@@ -141,6 +150,69 @@ impl PronBox {
         }
         self.key = Some(key);
         Ok(())
+    }
+
+    /// Adds the rules of an LLM answer to the list on show: one line per word, a word that is there already keeps its rule (yours
+    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_paste`).
+    fn paste(&mut self, text: &str) {
+        let lines = pronpaste::answer_lines(text);
+        if lines.is_empty() {
+            self.note = "Nothing to add: the text has no lines like word = spoken as.".to_owned();
+            return;
+        }
+        let name = |w: &str| w.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let mut have: HashSet<String> = self.rows.iter().map(|r| name(&r.word)).collect();
+        let (mut added, mut there, mut refused) = (Vec::new(), 0usize, 0usize);
+        let mut first: Option<String> = None;
+        for (word, said) in lines {
+            let key = name(&word);
+            if have.contains(&key) {
+                there += 1;
+                continue;
+            }
+            if let Some(why) = fault(&word, &said, self.known.as_ref()) {
+                refused += 1;
+                if first.is_none() {
+                    first = Some(format!("{word} ({why})"));
+                }
+                continue;
+            }
+            have.insert(key);
+            added.push((word, said));
+        }
+        let count = added.len();
+        if count > 0 {
+            self.undo.clear();
+            for (word, said) in added {
+                self.next += 1;
+                self.undo.push(self.next);
+                self.rows.push(Row { id: self.next, word, said });
+            }
+            self.dirty = true;
+            self.filter.clear();
+        }
+        let mut note = format!("Added {count} {}", if count == 1 { "rule" } else { "rules" });
+        if there > 0 {
+            note.push_str(&format!(", {there} already there"));
+        }
+        if refused > 0 {
+            note.push_str(&format!(", refused {refused}"));
+        }
+        note.push('.');
+        if let Some(first) = first {
+            note.push_str(&format!(" First refused: {first}"));
+        }
+        self.note = note;
+    }
+
+    /// Takes out the rows that the last paste added (those still on the list).
+    fn undo_paste(&mut self) {
+        let ids: HashSet<u64> = std::mem::take(&mut self.undo).into_iter().collect();
+        let before = self.rows.len();
+        self.rows.retain(|r| !ids.contains(&r.id));
+        let gone = before - self.rows.len();
+        self.dirty |= gone > 0;
+        self.note = format!("Removed {gone} {}.", if gone == 1 { "rule" } else { "rules" });
     }
 
     /// Shows the panel from `from` (lower edge of the bar) downwards, left of the read aloud dialog (`dialog`: its left edge) when
@@ -160,6 +232,17 @@ impl PronBox {
             self.key = None;
             self.load(db, want)?;
         }
+        // An LLM answer: from `LLM paste` (any time within 5 s), or Ctrl+V with the pointer on the panel and no box having the keyboard.
+        let pasted = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None }));
+        if let Some(text) = pasted {
+            let asked = self.waiting.take().is_some_and(|t| t.elapsed().as_secs() < 5);
+            if (asked || (self.hovered(ctx) && ctx.memory(|m| m.focused().is_none()))) && self.key.is_some() {
+                self.paste(&text);
+            }
+        }
+        if self.waiting.is_some_and(|t| t.elapsed().as_secs() >= 5) {
+            self.waiting = None;
+        }
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 2.0 * EDGE).max(200.0);
         let right = dialog.map(|left| left - GAP).filter(|r| r - width >= screen.left() + EDGE).unwrap_or(screen.right() - EDGE);
@@ -176,6 +259,7 @@ impl PronBox {
         let faults = faults(&self.rows, self.known.as_ref());
         let count = self.rows.iter().filter(|r| !r.word.trim().is_empty() && !r.said.trim().is_empty()).count();
         let (mut close, mut add, mut remove, mut typing, mut tab) = (false, false, None, false, self.all);
+        let (mut ask, mut undo_click, can_undo, note) = (false, false, !self.undo.is_empty(), self.note.clone());
         let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -205,8 +289,8 @@ impl PronBox {
                 typing |= field(ui, egui::Id::unique("pronunciation filter"), &mut self.filter, "Filter\u{2026}", inner, colors.fg, colors).has_focus();
                 let line = format!("{count} {}", if count == 1 { "rule" } else { "rules" });
                 library::put(ui, &line, widgets::font(SMALL), inner, 1, colors.fg.gamma_multiply(0.7));
-                // The rows. The height left for them: the rows above and the button and hint below take about 230.
-                let list = (room - 230.0 * ZOOM).max(80.0);
+                // The rows. The height left for them: the rows above and the buttons, note and hint below take about 300.
+                let list = (room - 300.0 * ZOOM).max(80.0);
                 let filter = self.filter.trim().to_lowercase();
                 egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
                     // Room for the scroll bar is kept, so that the close box is never under it.
@@ -250,11 +334,38 @@ impl PronBox {
                 if widgets::button(ui, "Add a word", widgets::font(TEXT), pad, RADIUS, Some(inner), colors.bg, colors.border, colors.fg).clicked() {
                     add = true;
                 }
+                // The LLM buttons (layout A, user 2026-12-15): paste an answer, and take the last paste out again.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    let half = (inner - GAP) / 2.0;
+                    let pad = egui::vec2(10.0 * ZOOM, 5.0 * ZOOM);
+                    if widgets::button(ui, "LLM paste", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                        ask = true;
+                    }
+                    if can_undo {
+                        if widgets::button(ui, "Undo last paste", widgets::font(TEXT), pad, RADIUS, Some(half), colors.bg, colors.border, colors.fg).clicked() {
+                            undo_click = true;
+                        }
+                    } else {
+                        faded(ui, "Undo last paste", widgets::font(TEXT), pad, half, colors);
+                    }
+                });
+                if !note.is_empty() {
+                    library::put(ui, &note, widgets::font(11.0 * ZOOM), inner, 3, colors.fg.gamma_multiply(0.85));
+                }
                 let hint = "A word or several, then how to say it: spelled as it sounds, or phonemes as /\u{2026}/.";
                 library::put(ui, hint, widgets::font(11.0 * ZOOM), inner, 3, colors.fg.gamma_multiply(0.7));
             });
         });
         self.rect = Some(area.response.rect);
+        if ask {
+            self.waiting = Some(std::time::Instant::now());
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        }
+        if undo_click && !self.undo.is_empty() {
+            self.undo_paste();
+            ctx.request_repaint();
+        }
         if let Some(id) = remove {
             self.rows.retain(|r| r.id != id);
             self.dirty = true;
@@ -280,6 +391,14 @@ impl PronBox {
         }
         Ok(saved)
     }
+}
+
+/// A button that cannot be pressed now: as `widgets::button`, dim, and no colour change under the pointer.
+fn faded(ui: &mut egui::Ui, label: &str, font: egui::FontId, pad: egui::Vec2, width: f32, colors: &Colors) {
+    let galley = widgets::text(ui, label, font, width - 2.0 * pad.x, 1);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, galley.size().y + 2.0 * pad.y), egui::Sense::hover());
+    ui.painter().rect(rect, RADIUS, colors.bg, Stroke::new(1.0, colors.border), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, colors.fg.gamma_multiply(0.35));
 }
 
 /// A text box as the search box (html `#sq`): book background, 1 px border, accent under the pointer and while typed in.

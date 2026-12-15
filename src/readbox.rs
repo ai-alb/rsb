@@ -186,6 +186,32 @@ impl App {
         self.pronbox.uses.counting(words, receive);
     }
 
+    /// The play button of a rule: the reading pauses, and the word is read in the first sentence of the book that has it
+    /// (`block`), with the rules as they are on screen.
+    pub fn say(&mut self, ctx: &egui::Context, word: &str, block: Option<usize>) {
+        self.voice.give_way();
+        self.load_pron();
+        let found = self.book.as_ref().and_then(|book| block.and_then(|n| book.blocks.get(n)).map(|b| crate::blank::spoken(book, b)));
+        let text = crate::pron::sample(found.as_deref().unwrap_or_default(), word.trim());
+        self.preview.chosen = self.voice.chosen.clone();
+        self.preview.pick = self.voice.pick;
+        self.preview.book = self.path.clone();
+        self.preview.start(ctx, vec![(0, text)], 0, None);
+    }
+
+    /// Once a frame: the sample ends with its sentence, its panel or its book.
+    pub fn tend_preview(&mut self, shelf: bool) {
+        if let Some(e) = self.preview.poll() {
+            self.message = Some((e, Instant::now()));
+        }
+        if self.preview.busy() && (shelf || !self.pronbox.open || self.preview.book != self.path || self.preview.ended()) {
+            self.preview.stop();
+        }
+        if !self.preview.busy() {
+            self.pronbox.played();
+        }
+    }
+
     /// The panel changed the stored list: the voice takes the new rules for what it makes from now on.
     pub fn pron_changed(&mut self, changed: Result<bool, String>) {
         match changed {
@@ -203,6 +229,7 @@ impl App {
 
     /// The play button and its key: pause or go on while the voice reads, else read from the top block on screen.
     pub fn toggle_reading(&mut self, ctx: &egui::Context) {
+        self.preview.stop();
         if self.voice.busy() {
             self.voice.toggle_pause();
         } else if let Some(book) = &self.book {
@@ -219,6 +246,7 @@ impl App {
 
     /// A click on a word (html `ttsClick`): while the voice reads or is paused it goes on from there. With Alt it starts there.
     pub fn read_from(&mut self, ctx: &egui::Context, block: usize, byte: usize, alt: bool) {
+        self.preview.stop();
         if self.voice.busy() {
             self.voice.seek(block, byte);
         } else if let Some(book) = self.book.as_ref().filter(|_| alt) {

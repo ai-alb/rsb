@@ -163,6 +163,8 @@ struct App {
     voice: voice::Voice,
     /// The read aloud dialog.
     readbox: readbox::ReadBox,
+    /// Reads the sample of a pronunciation rule: a voice of its own, so that the reading keeps its place.
+    preview: voice::Voice,
     /// The pronunciation list panel.
     pronbox: pronbox::PronBox,
     /// The selected text asked for is for the pronunciation list, not for Define.

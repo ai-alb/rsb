@@ -1,12 +1,13 @@
 //! The line under a row of the pronunciation list (`design.md` D3, X2): how often the book has the word, a click goes to the
 //! first place. The counting needs the book, so the app does it on a thread (`readbox.rs` `count_words`); this keeps what is
-//! asked for, what has come back and the click.
+//! asked for, what has come back and the click. And the play button of a row (P2).
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui;
+use eframe::egui::{self, Color32, Stroke, StrokeKind};
 
+use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
 use crate::{pron, widgets};
 
@@ -88,5 +89,26 @@ pub fn line(ui: &mut egui::Ui, times: usize, width: f32, colors: &Colors) -> boo
     let (rect, response) = ui.allocate_exact_size(galley.size(), sense);
     let ink = if times > 0 && response.hovered() { theme::ACCENT } else { colors.fg.gamma_multiply(0.6) };
     ui.painter().galley(rect.min, galley, ink);
+    response.clicked()
+}
+
+/// The play button before a row: a box as the close box, accent under the pointer. While its sample plays it shows stop.
+/// Dim and dead without a word. True when clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn play(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, playing: bool, ready: bool, icons: &Icons, colors: &Colors) -> bool {
+    let sense = if ready { egui::Sense::click() } else { egui::Sense::hover() };
+    let response = ui.interact(rect, id, sense);
+    let hot = ready && (playing || response.hovered());
+    let (edge, ink) = if hot {
+        (theme::ACCENT, theme::ACCENT)
+    } else if ready {
+        (colors.border, colors.fg)
+    } else {
+        (colors.border, colors.fg.gamma_multiply(0.35))
+    };
+    let scale = rect.width() / 28.0;
+    ui.painter().rect(rect, 6.0 * scale, Color32::TRANSPARENT, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let icon = if playing { &icons.stop } else { &icons.play };
+    crate::icons::paint(ui.painter(), icon, rect.center(), 14.0 * scale, ink);
     response.clicked()
 }

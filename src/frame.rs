@@ -224,7 +224,13 @@ impl eframe::App for App {
             if !self.pronbox.open {
                 self.spoken = None;
             }
+            match self.pronbox.take_play() {
+                Some(Some((word, block))) => self.say(ui.ctx(), &word, block),
+                Some(None) => self.preview.stop(),
+                None => {}
+            }
         }
+        self.tend_preview(shelf);
         // A press outside the recent books popup closes it (html); its own button toggles it.
         if self.show_recents {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });

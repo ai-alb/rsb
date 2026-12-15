@@ -171,6 +171,16 @@ pub fn uses(texts: &[String], words: &[String]) -> Vec<(usize, usize)> {
     found
 }
 
+/// What the play button of a rule reads: the first sentence of `block` (the first block of the book with the word) that
+/// has `word`, else a short sentence round it.
+pub fn sample(block: &str, word: &str) -> String {
+    let want = [key(word)];
+    crate::chunks::sentences(block)
+        .into_iter()
+        .find(|s| uses(&[(*s).to_owned()], &want).first().is_some_and(|u| u.0 > 0))
+        .map_or_else(|| format!("The word is {word}."), str::to_owned)
+}
+
 /// The word for a new rule from selected text: without the marks round it and a closing `'s` (a rule covers it). None:
 /// nothing is left, or more than six words.
 pub fn picked(selection: &str) -> Option<String> {

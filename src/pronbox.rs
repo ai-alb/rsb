@@ -28,7 +28,7 @@ const GAP: f32 = 8.0 * ZOOM;
 const RADIUS: f32 = 6.0 * ZOOM;
 const TEXT: f32 = 14.0 * ZOOM;
 const SMALL: f32 = 12.0 * ZOOM;
-/// The close boxes (html `.bx`, 28 px).
+/// The close and play boxes (html `.bx`, 28 px).
 const CLOSE: f32 = 28.0 * ZOOM;
 
 #[derive(Default)]
@@ -55,6 +55,10 @@ pub struct PronBox {
     next: u64,
     /// The row whose box takes the keyboard: its word box, or with `true` its "spoken as" box.
     focus: Option<(u64, bool)>,
+    /// The row whose sample plays.
+    playing: Option<u64>,
+    /// A play button was pressed: the word and the first block that has it, or None to stop. The app has the voice.
+    play: Option<Option<(String, Option<usize>)>>,
     /// The word from the book to put in a row (`add_word`), until the list is read.
     pending: Option<String>,
     /// How often the book has each word (the line under its row).
@@ -150,6 +154,16 @@ impl PronBox {
         });
         self.filter.clear();
         self.focus = Some((id, true));
+    }
+
+    /// A pressed play button, once.
+    pub fn take_play(&mut self) -> Option<Option<(String, Option<usize>)>> {
+        self.play.take()
+    }
+
+    /// No sample plays (any more).
+    pub fn played(&mut self) {
+        self.playing = None;
     }
 
     /// `LLM copy` was pressed since the last call.
@@ -360,6 +374,8 @@ impl PronBox {
         let (mut copy, scanning) = (false, self.scan.is_some());
         // The row whose word is being typed (not counted yet), and a clicked count.
         let (mut editing, mut go) = (None, None);
+        // A pressed play button: its row and word.
+        let mut say = None;
         let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -394,7 +410,7 @@ impl PronBox {
                 let filter = self.filter.trim().to_lowercase();
                 egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
                     // Room for the scroll bar is kept, so that the close box is never under it.
-                    let box_width = ((inner - CLOSE - 2.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
+                    let box_width = ((inner - 2.0 * CLOSE - 3.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
                     for (i, row) in self.rows.iter_mut().enumerate() {
                         let new = self.focus.filter(|f| f.0 == row.id).map(|f| f.1);
                         let shown = filter.is_empty() || new.is_some() || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
@@ -403,6 +419,11 @@ impl PronBox {
                         }
                         let fault = faults.get(i).and_then(Option::as_ref);
                         ui.horizontal(|ui| {
+                            let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
+                            let id = egui::Id::unique(("pronunciation play", row.id));
+                            if pronuse::play(ui, at, id, self.playing == Some(row.id), !row.word.trim().is_empty(), icons, colors) {
+                                say = Some((row.id, row.word.clone()));
+                            }
                             let word = field(ui, egui::Id::unique(("pronunciation word", row.id)), &mut row.word, "word", box_width, colors.fg, colors);
                             // A respelling is grey (the voice guesses its sound), phonemes are not; a fault is red.
                             let ink = if fault.is_some() {
@@ -482,6 +503,17 @@ impl PronBox {
         }
         let done = self.rows.iter().filter(|r| Some(r.id) != editing).map(|r| r.word.as_str());
         self.uses.after(book, done, go);
+        if let Some((id, word)) = say {
+            if self.playing == Some(id) {
+                self.playing = None;
+                self.play = Some(None);
+            } else {
+                self.playing = Some(id);
+                let block = self.uses.get(&word).filter(|u| u.0 > 0).map(|u| u.1);
+                self.play = Some(Some((word, block)));
+            }
+            ctx.request_repaint();
+        }
         if copy {
             self.copy_asked = true;
             ctx.request_repaint();
@@ -495,6 +527,11 @@ impl PronBox {
             ctx.request_repaint();
         }
         if let Some(id) = remove {
+            if self.playing == Some(id) {
+                self.playing = None;
+                self.play = Some(None);
+                ctx.request_repaint();
+            }
             self.rows.retain(|r| r.id != id);
             self.dirty = true;
         }

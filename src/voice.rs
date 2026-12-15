@@ -143,6 +143,11 @@ impl Voice {
         self.control.paused.load(Ordering::Relaxed)
     }
 
+    /// The reading came to the end of its text and waits there.
+    pub fn ended(&self) -> bool {
+        self.control.ended.load(Ordering::Relaxed)
+    }
+
     /// The previous (-1) or the next (1) sentence.
     pub fn skip(&self, by: isize) {
         self.control.skip.store(by, Ordering::Relaxed);
@@ -404,6 +409,7 @@ fn perform(
             // on a word goes on from there.
             control.paused.store(true, Ordering::Relaxed);
             control.ended.store(true, Ordering::Relaxed);
+            ctx.request_repaint();
             let last = list.len() - 1;
             (at, now) = (last, last);
             (chunk, next, asked, began) = (None, None, None, None);

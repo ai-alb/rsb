@@ -14,6 +14,8 @@ pub const HEIGHT: f32 = 56.0;
 const PERCENT_WIDTH: f32 = 9.0 * 13.0 * theme::ZOOM;
 const PERCENT_GAP: f32 = 8.0 * theme::ZOOM;
 const GAP: f32 = 4.0 * theme::ZOOM;
+/// The title face (Palatino) sits high in its line: the title is drawn this far lower to look centred with the icons (user screenshot 2026-12-15, about 5 px).
+const TITLE_DROP: f32 = 4.0 * theme::ZOOM;
 /// Left margin of the search button (html `#bq`), after the hairline that splits the groups.
 const SEARCH_MARGIN: f32 = 8.0 * theme::ZOOM;
 /// Space after the percent, besides the usual gap: html 8 (`#pct` margin) + 4 (gap) + 8 (`#bq` margin) = 24 px in all,
@@ -153,7 +155,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
                 let size = title.size();
                 let (lo, hi) = (space.left() + size.x / 2.0, space.right() - size.x / 2.0);
                 let x = if lo <= hi { ui.ctx().content_rect().center().x.clamp(lo, hi) } else { space.center().x };
-                ui.painter().galley(egui::pos2(x - size.x / 2.0, space.center().y - size.y / 2.0), title, colors.fg.gamma_multiply(0.95));
+                ui.painter().galley(egui::pos2(x - size.x / 2.0, space.center().y - size.y / 2.0 + TITLE_DROP), title, colors.fg.gamma_multiply(0.95));
             }
             let (percent, _) = ui.allocate_exact_size(egui::vec2(PERCENT_WIDTH, icons::BOX), egui::Sense::hover());
             if let Some(p) = state.percent {

@@ -311,7 +311,8 @@ impl App {
                 return;
             }
         };
-        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().map(|b| (b.heading, blank::spoken(book, b))).collect());
+        let Some(spoken) = self.spoken_texts() else { return };
+        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().zip(spoken.iter()).map(|(b, t)| (b.heading, t.clone())).collect());
         let job = start(ctx, self.voice.folder(), texts, skip);
         self.pronbox.scanning(job);
     }
@@ -381,7 +382,8 @@ impl App {
             self.message = Some(("Still looking up the last word.".to_owned(), Instant::now()));
             return;
         }
-        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().map(|b| (b.heading, blank::spoken(book, b))).collect());
+        let Some(spoken) = self.spoken_texts() else { return };
+        let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().zip(spoken.iter()).map(|(b, t)| (b.heading, t.clone())).collect());
         let (send, receive) = mpsc::channel();
         let (ctx, folder) = (ctx.clone(), self.voice.folder());
         let written = written.map(str::to_owned);

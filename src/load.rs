@@ -30,6 +30,7 @@ impl App {
                 self.message = (book.failed > 0).then(|| (format!("{} chapter(s) could not be read.", book.failed), Instant::now()));
                 self.heights = vec![0.0; book.blocks.len()];
                 self.opened = self.opened.wrapping_add(1);
+                self.spoken = None;
                 self.top = 0;
                 self.into = 0.0;
                 self.hold = None;

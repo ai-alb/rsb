@@ -181,8 +181,9 @@ impl Voice {
         }
     }
 
-    /// Reads `blocks` (block number, text) on its own thread, from block `top`, or from the word at byte `byte` of it.
-    pub fn start(&mut self, ctx: &egui::Context, blocks: Vec<(usize, String)>, top: usize, byte: Option<usize>) {
+    /// Reads `blocks` (the text of each block, its place is the block number) on its own thread, from block `top`, or from the
+    /// word at byte `byte` of it.
+    pub fn start(&mut self, ctx: &egui::Context, blocks: Arc<Vec<String>>, top: usize, byte: Option<usize>) {
         self.stop();
         self.seen = 0;
         self.control = Arc::new(Control::default());
@@ -273,7 +274,7 @@ pub fn place(reading: &mut Option<Reading>, seen: &mut bool, spot: Option<(f32, 
     }
 }
 
-fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], top: usize, control: &Control, ctx: &egui::Context) -> Result<(), String> {
+fn read_aloud(folder: &Path, voice: i64, blocks: &[String], top: usize, control: &Control, ctx: &egui::Context) -> Result<(), String> {
     let files = FILES.map(|name| folder.join(name));
     for file in &files {
         if !file.is_file() {
@@ -298,11 +299,12 @@ fn read_aloud(folder: &Path, voice: i64, blocks: &[(usize, String)], top: usize,
     // Each sentence with its place in the block text, in bytes.
     let list: Vec<Sentence> = blocks
         .iter()
+        .enumerate()
         .flat_map(|(block, whole)| {
             let base = whole.as_ptr() as usize;
             chunks::sentences(whole).into_iter().map(move |s| {
                 let from = s.as_ptr() as usize - base;
-                Sentence { block: *block, whole: whole.as_str(), from, to: from + s.len() }
+                Sentence { block, whole: whole.as_str(), from, to: from + s.len() }
             })
         })
         .collect();

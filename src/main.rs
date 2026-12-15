@@ -176,7 +176,7 @@ struct App {
     pronbox: pronbox::PronBox,
     /// The selected text asked for is for the pronunciation list, not for Define.
     add_asked: bool,
-    /// The text of every block for the counts of the list, kept while its panel is open: (`opened`, texts).
+    /// The text of every block as the voice reads it, made once per opened book (`spoken_texts`): (`opened`, texts).
     spoken: Option<(u32, std::sync::Arc<Vec<String>>)>,
     /// The sentence the view has still to bring into place (read aloud).
     reading: Option<voice::Reading>,

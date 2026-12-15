@@ -230,9 +230,6 @@ impl eframe::App for App {
                     self.go(ui.ctx(), block);
                 }
             }
-            if !self.pronbox.open {
-                self.spoken = None;
-            }
             match self.pronbox.take_play() {
                 Some(Some((word, block))) => self.say(ui.ctx(), &word, block),
                 Some(None) => self.preview.stop(),

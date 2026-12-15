@@ -180,15 +180,24 @@ impl App {
         }
     }
 
+    /// The text of every block as the voice reads it, made once per opened book (R35: the pass over the whole book is not made
+    /// again at each start of the reading, each `LLM copy` or count). None while there is no book or it is still loading.
+    pub fn spoken_texts(&mut self) -> Option<std::sync::Arc<Vec<String>>> {
+        let book = self.book.as_ref().filter(|b| !b.partial)?;
+        if let Some((opened, texts)) = &self.spoken {
+            if *opened == self.opened {
+                return Some(texts.clone());
+            }
+        }
+        let texts = std::sync::Arc::new(book.blocks.iter().map(|b| blank::spoken(book, b)).collect::<Vec<_>>());
+        self.spoken = Some((self.opened, texts.clone()));
+        Some(texts)
+    }
+
     /// Counts `words` of the pronunciation list in the book, on a thread; the panel takes the result. Not while only a part of
     /// the book is loaded: the block numbers would be those of the part.
     pub fn count_words(&mut self, ctx: &egui::Context, words: Vec<String>) {
-        let Some(book) = self.book.as_ref().filter(|b| !b.partial) else { return };
-        let texts = match &self.spoken {
-            Some((opened, texts)) if *opened == self.opened => texts.clone(),
-            _ => std::sync::Arc::new(book.blocks.iter().map(|b| crate::blank::spoken(book, b)).collect::<Vec<_>>()),
-        };
-        self.spoken = Some((self.opened, texts.clone()));
+        let Some(texts) = self.spoken_texts() else { return };
         let (send, receive) = std::sync::mpsc::channel();
         let (ctx, asked) = (ctx.clone(), words.clone());
         std::thread::spawn(move || {
@@ -218,7 +227,7 @@ impl App {
         self.preview.chosen = self.voice.chosen.clone();
         self.preview.pick = self.voice.pick;
         self.preview.book = self.path.clone();
-        self.preview.start(ctx, vec![(0, text)], 0, from);
+        self.preview.start(ctx, std::sync::Arc::new(vec![text]), 0, from);
     }
 
     /// Once a frame: the sample ends with its sentence, its panel or its book.
@@ -254,14 +263,14 @@ impl App {
         self.preview.stop();
         if self.voice.busy() {
             self.voice.toggle_pause();
-        } else if let Some(book) = &self.book {
-            if book.partial {
-                self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
-            } else {
-                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
-                self.voice.book = self.path.clone();
-                self.load_pron();
-                self.voice.start(ctx, blocks, self.top, None);
+        } else if self.book.is_some() {
+            match self.spoken_texts() {
+                None => self.message = Some(("Still loading the book.".to_owned(), Instant::now())),
+                Some(texts) => {
+                    self.voice.book = self.path.clone();
+                    self.load_pron();
+                    self.voice.start(ctx, texts, self.top, None);
+                }
             }
         }
     }
@@ -271,14 +280,14 @@ impl App {
         self.preview.stop();
         if self.voice.busy() {
             self.voice.seek(block, byte);
-        } else if let Some(book) = self.book.as_ref().filter(|_| alt) {
-            if book.partial {
-                self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
-            } else {
-                let blocks = book.blocks.iter().enumerate().map(|(i, b)| (i, blank::spoken(book, b))).collect();
-                self.voice.book = self.path.clone();
-                self.load_pron();
-                self.voice.start(ctx, blocks, block, Some(byte));
+        } else if alt && self.book.is_some() {
+            match self.spoken_texts() {
+                None => self.message = Some(("Still loading the book.".to_owned(), Instant::now())),
+                Some(texts) => {
+                    self.voice.book = self.path.clone();
+                    self.load_pron();
+                    self.voice.start(ctx, texts, block, Some(byte));
+                }
             }
         }
     }

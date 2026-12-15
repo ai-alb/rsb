@@ -96,10 +96,14 @@ impl Db {
     pub fn batch<T>(&self, f: impl FnOnce(&Db) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
         self.0.execute_batch("BEGIN")?;
         match f(self) {
-            Ok(v) => {
-                self.0.execute_batch("COMMIT")?;
-                Ok(v)
-            }
+            Ok(v) => match self.0.execute_batch("COMMIT") {
+                Ok(()) => Ok(v),
+                Err(e) => {
+                    // A failed commit can leave the transaction open: the next `BEGIN` would fail for good.
+                    let _ = self.0.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            },
             Err(e) => {
                 let _ = self.0.execute_batch("ROLLBACK");
                 Err(e)

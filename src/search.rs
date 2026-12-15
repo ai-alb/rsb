@@ -226,6 +226,8 @@ impl Search {
             return;
         }
         let (mut chapter, mut chapter_start, mut group) = (0, 0, None);
+        // One buffer for all blocks (R41): a new vector per block is an allocation per block, 100,000 in a large book.
+        let mut chars: Vec<(usize, char)> = Vec::new();
         'blocks: for (i, block) in book.blocks.iter().enumerate() {
             if block.chapter_start && i > 0 {
                 chapter += 1;
@@ -234,7 +236,8 @@ impl Search {
             if block.picture.is_some() || block.text.len() < q.len() {
                 continue;
             }
-            let chars: Vec<(usize, char)> = block.text.char_indices().map(|(b, c)| (b, fold(c))).collect();
+            chars.clear();
+            chars.extend(block.text.char_indices().map(|(b, c)| (b, fold(c))));
             let mut at = 0;
             while at + q.len() <= chars.len() {
                 if chars[at].1 != q[0] || !chars[at..at + q.len()].iter().zip(&q).all(|(a, b)| a.1 == *b) {

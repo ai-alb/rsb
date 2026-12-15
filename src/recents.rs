@@ -60,8 +60,13 @@ impl Default for Panel {
 
 impl Panel {
     pub fn set(&mut self, list: Vec<Recent>) {
-        self.list = list;
-        self.covers.clear();
+        // A cover texture stays when the book is still listed with the same stored picture (R43): it is not decoded again.
+        let old = std::mem::replace(&mut self.list, list);
+        let list = &self.list;
+        self.covers.retain(|(path, _), _| match (old.iter().find(|r| r.path == *path), list.iter().find(|r| r.path == *path)) {
+            (Some(a), Some(b)) => a.thumb == b.thumb,
+            _ => false,
+        });
         self.confirm = false;
     }
 

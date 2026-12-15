@@ -91,9 +91,10 @@ impl App {
             self.message = Some(("Open a book first.".to_owned(), Instant::now()));
         } else {
             self.search.toggle();
-            // Opening the search hides the display settings (html `openSearch`).
+            // Opening the search hides the display settings (html `openSearch`) and the read aloud dialog.
             if self.search.open {
                 self.display.open = false;
+                self.readbox.open = false;
             }
         }
     }
@@ -135,6 +136,7 @@ impl App {
         self.glide.stop();
         self.search.close();
         self.display.open = false;
+        self.readbox.open = false;
         self.sidebar.open = false;
         self.show_recents = false;
         // The bar is in view again on return.

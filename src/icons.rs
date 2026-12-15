@@ -16,6 +16,8 @@ pub struct Icons {
     pub find: egui::TextureHandle,
     pub display: egui::TextureHandle,
     pub voice: egui::TextureHandle,
+    /// The pronunciation list.
+    pub pron: egui::TextureHandle,
     /// Read aloud buttons (html `TTS_IC`): the icon shows what a press does.
     pub play: egui::TextureHandle,
     pub pause: egui::TextureHandle,
@@ -67,6 +69,7 @@ impl Icons {
             find: icon!(ctx, "find"),
             display: icon!(ctx, "display"),
             voice: icon!(ctx, "voice"),
+            pron: icon!(ctx, "pron"),
             play: icon!(ctx, "play"),
             pause: icon!(ctx, "pause"),
             stop: icon!(ctx, "stop"),

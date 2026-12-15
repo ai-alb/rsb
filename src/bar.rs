@@ -33,6 +33,8 @@ pub enum Press {
     Display,
     /// The waveform button: opens the read aloud dialog.
     Voice,
+    /// Opens the pronunciation list.
+    Pronunciation,
     /// Read aloud / Pause / Resume.
     Play,
     /// Previous / next sentence.
@@ -66,6 +68,8 @@ pub struct State<'a> {
     pub paused: bool,
     /// The read aloud dialog is open.
     pub read_open: bool,
+    /// The pronunciation list is open.
+    pub pron_open: bool,
     pub settings_open: bool,
     /// Index of the current theme (`look::THEMES`).
     pub theme: usize,
@@ -93,6 +97,8 @@ pub struct Out {
     pub display: Option<egui::Rect>,
     /// Where the search button is.
     pub search: Option<egui::Rect>,
+    /// Where the read aloud settings button is.
+    pub voice: Option<egui::Rect>,
     /// Where the settings button is.
     pub settings: Option<egui::Rect>,
 }
@@ -137,7 +143,7 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             }
             // Right of the title: percent, then search | display, recents (html order `#pct #qt #bq .. #bs #br`), then settings.
             let recents_room = if state.has_recents { icons::BOX + GAP } else { 0.0 };
-            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 4.0 * (icons::BOX + GAP) + 2.0 * (icons::BOX + GAP) + SEARCH_MARGIN + GAP;
+            let right = PERCENT_WIDTH + 2.0 * GAP + TO_SEARCH + icons::BOX + GAP + 2.0 * icons::BOX + recents_room + 5.0 * (icons::BOX + GAP) + 2.0 * (icons::BOX + GAP) + SEARCH_MARGIN + GAP;
             let room = (ui.available_width() - right - GAP).max(0.0);
             let (space, _) = ui.allocate_exact_size(egui::vec2(room, icons::BOX), egui::Sense::hover());
             let font = egui::FontId::new(18.0 * theme::ZOOM, egui::FontFamily::Name("title".into()));
@@ -216,7 +222,12 @@ pub fn show(ui: &mut egui::Ui, icons: &Icons, colors: &Colors, state: &State, go
             } else {
                 icons::button_off(ui, &icons.stop, colors);
             }
-            if icons::button(ui, &icons.voice, "Read aloud settings", state.read_open, None, colors).clicked() {
+            if icons::button(ui, &icons.pron, "Pronunciation list", state.pron_open, None, colors).clicked() {
+                out.press = Some(Press::Pronunciation);
+            }
+            let voice = icons::button(ui, &icons.voice, "Read aloud settings", state.read_open, None, colors);
+            out.voice = Some(voice.rect);
+            if voice.clicked() {
                 out.press = Some(Press::Voice);
             }
             let display = icons::button(ui, &icons.display, "Display settings", state.display_open, None, colors);

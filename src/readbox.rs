@@ -1,7 +1,7 @@
 //! The read aloud dialog (html `#vp`: markup 381-395, CSS 83-129, 168-175, 198, 238-245): voice, voice folder, speed, volume.
-//! Top right under the bar. It stays open until its cross is pressed: no press outside, no Esc, no other panel closes it
-//! (html 2746). Rows as the html `7h` rule makes them: 10 px above and below, a `--sep` line between. The Pronunciation row
-//! is a button: the list has a panel of its own (`pronbox.rs`, user 2026-12-15).
+//! Top right under the bar. It closes as the other panels do: a press outside, Esc, its own button or the search (user
+//! 2026-12-15; the html keeps it open until its cross). Rows as the html `7h` rule makes them: 10 px above and below, a
+//! `--sep` line between. The pronunciation list has a bar button and a panel of its own (`pronbox.rs`).
 
 use std::time::Instant;
 
@@ -9,7 +9,6 @@ use eframe::egui::{self, Color32, Stroke};
 
 use crate::blank;
 use crate::display::{self, BORDER, NAME_GAP, RADIUS, TEXT};
-use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
 use crate::voice::{self, Voice};
 use crate::{library, widgets, App};
@@ -19,10 +18,6 @@ const WIDTH: f32 = 320.0 * ZOOM;
 const PAD: f32 = 14.0 * ZOOM;
 const TOP: f32 = 9.0 * ZOOM;
 const BOTTOM: f32 = 10.0;
-/// The close box (html `#vx`, 28 px).
-const CLOSE: f32 = 28.0 * ZOOM;
-/// The display settings panel (html 330 wide, 10 from the edge) leaves the dialog this much room (html `right:350px`).
-const BESIDE: f32 = 350.0 * ZOOM;
 
 /// What the dialog asks the app to do.
 pub enum Request {
@@ -30,8 +25,6 @@ pub enum Request {
     Folder,
     /// Back to the default voice folder.
     DefaultFolder,
-    /// Open the pronunciation list.
-    Pronunciation,
 }
 
 #[derive(Default)]
@@ -47,22 +40,20 @@ impl ReadBox {
         self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }
 
-    /// The left edge of the dialog while it is open.
-    pub fn left(&self) -> Option<f32> {
-        self.rect.filter(|_| self.open).map(|r| r.left())
+    /// The point is on the dialog.
+    pub fn contains(&self, at: egui::Pos2) -> bool {
+        self.rect.is_some_and(|r| r.contains(at))
     }
 
-    /// Shows the dialog from `from` (lower edge of the bar) downwards. `beside`: the display settings are open too.
-    pub fn show(&mut self, ctx: &egui::Context, from: f32, beside: bool, icons: &Icons, colors: &Colors, voice: &mut Voice) -> Option<Request> {
+    /// Shows the dialog from `from` (lower edge of the bar) downwards.
+    pub fn show(&mut self, ctx: &egui::Context, from: f32, colors: &Colors, voice: &mut Voice) -> Option<Request> {
         if !self.open {
             self.rect = None;
             return None;
         }
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 20.0).max(100.0);
-        // Next to the display settings, as html does, unless the window is narrow.
-        let right = if beside && screen.width() > 700.0 { BESIDE } else { 10.0 * ZOOM };
-        let at = egui::pos2((screen.right() - width - right).max(screen.left() + 4.0), from + TOP);
+        let at = egui::pos2((screen.right() - width - 10.0 * ZOOM).max(screen.left() + 4.0), from + TOP);
         let pad = PAD.round();
         let frame = egui::Frame::new()
             .fill(colors.ui)
@@ -72,7 +63,7 @@ impl ReadBox {
             .shadow(egui::Shadow { offset: [0, 10], blur: 29, spread: 0, color: Color32::from_black_alpha(119) });
         let room = (screen.bottom() - BOTTOM - at.y - 2.0 * (pad + BORDER)).max(80.0);
         let inner = width - 2.0 * (pad + BORDER);
-        let (mut request, mut close) = (None, false);
+        let mut request = None;
         let (mut pick, mut speed, mut volume, mut highlight) = (voice.pick, voice::speed(), voice::volume(), voice::highlight());
         let folder = voice.folder();
         let missing: Vec<&str> = voice::FILES.into_iter().filter(|name| !folder.join(name).is_file()).collect();
@@ -93,19 +84,13 @@ impl ReadBox {
                 egui::ScrollArea::vertical().id_salt("read aloud list").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0 * ZOOM, 0.0);
                     let wide = ui.available_width();
-                    // Title (html `#vh`: h4 13 px, 85 %) and the close box.
-                    let (row, _) = ui.allocate_exact_size(egui::vec2(wide, CLOSE), egui::Sense::hover());
-                    let title = widgets::text(ui, "Read aloud", widgets::bold(13.0 * ZOOM), wide - CLOSE, 1);
-                    ui.painter().galley(egui::pos2(row.left(), row.center().y - title.size().y / 2.0), title, colors.fg.gamma_multiply(0.85));
-                    let cross = egui::Rect::from_min_size(egui::pos2(row.right() - CLOSE, row.top()), egui::Vec2::splat(CLOSE));
-                    if widgets::close(ui, cross, egui::Id::unique("read aloud close"), icons, colors.border, colors).clicked() {
-                        close = true;
-                    }
+                    // Title (html `#vh`: h4 13 px, 85 %).
+                    library::put(ui, "Read aloud", widgets::bold(13.0 * ZOOM), wide, 1, colors.fg.gamma_multiply(0.85));
                     display::split(ui, colors, true);
                     // Voice.
                     ui.label(egui::RichText::new("Voice").font(widgets::bold(TEXT)));
                     ui.add_space(NAME_GAP);
-                    let list = egui::ComboBox::from_id_salt("read aloud voice")
+                    egui::ComboBox::from_id_salt("read aloud voice")
                         .selected_text(voice::VOICES[pick.min(voice::VOICES.len() - 1)].name)
                         .width(ui.available_width() - 8.0)
                         .popup_style(egui::style::StyleModifier::new(display::list_style(colors)))
@@ -114,9 +99,6 @@ impl ReadBox {
                                 ui.selectable_value(&mut pick, i, choice.name);
                             }
                         });
-                    // Alt + wheel up: the voice above (html wheel handler on `#vp`).
-                    let n = display::alt_wheel_list(ui, list.response.rect);
-                    pick = (pick as i32 - n).clamp(0, voice::VOICES.len() as i32 - 1) as usize;
                     display::split(ui, colors, true);
                     // Where the voice files are, and whether they are all there (html `#tvn`, `#tfr`).
                     let small = widgets::font(12.0 * ZOOM);
@@ -158,17 +140,6 @@ impl ReadBox {
                         });
                     let n = display::alt_wheel_list(ui, marks.response.rect);
                     highlight = (highlight as i32 - n).clamp(0, voice::HIGHLIGHTS.len() as i32 - 1) as usize;
-                    display::split(ui, colors, true);
-                    ui.label(egui::RichText::new("Pronunciation").font(widgets::bold(TEXT)));
-                    ui.add_space(NAME_GAP);
-                    let pad = egui::vec2(10.0, 5.0) * ZOOM;
-                    if widgets::button(ui, "Word list\u{2026}", widgets::font(TEXT), pad, RADIUS, Some(wide), colors.bg, colors.border, colors.fg).clicked() {
-                        request = Some(Request::Pronunciation);
-                    }
-                    display::split(ui, colors, true);
-                    // The last row (html `#wh2`): 12 px, 70 %.
-                    let tip = "Tip: Alt + scroll over Voice, Speed or Volume changes them. This pane stays open until you press \u{d7}.";
-                    library::put(ui, tip, small, wide, 5, muted);
                 });
             });
         });
@@ -177,9 +148,6 @@ impl ReadBox {
         voice::set_speed(speed);
         voice::set_volume(volume);
         voice::set_highlight(highlight);
-        if close {
-            self.open = false;
-        }
         request
     }
 }

@@ -82,6 +82,7 @@ impl eframe::App for App {
             self.search.open_panel_if(self.book.is_some());
             if self.search.open {
                 self.display.open = false;
+                self.readbox.open = false;
             }
         }
         let mut found = None;
@@ -128,6 +129,8 @@ impl eframe::App for App {
             self.library = false;
         } else if key_esc && self.show_recents {
             self.show_recents = false;
+        } else if key_esc && self.readbox.open {
+            self.readbox.open = false;
         } else if key_esc && self.display.open {
             self.display.open = false;
         } else if key_esc && self.search.open {
@@ -153,7 +156,7 @@ impl eframe::App for App {
         // Not known while only part of the book is in.
         let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
         let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
-        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
+        let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, pron_open: self.pronbox.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };
         let step = ui.input(|i| i.stable_dt).min(0.05) / BAR_SLIDE;
@@ -187,18 +190,17 @@ impl eframe::App for App {
         if changed.colors {
             theme::apply(ui.ctx());
         }
-        // The read aloud dialog: next to the display settings when both are open. Only its cross closes it.
-        if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
-            match self.readbox.show(ui.ctx(), top_bar.bottom, self.display.open, icons, &colors, &mut self.voice) {
+        // The read aloud dialog.
+        if !shelf {
+            match self.readbox.show(ui.ctx(), top_bar.bottom, &colors, &mut self.voice) {
                 Some(readbox::Request::Folder) => self.choose_voice_folder(),
                 Some(readbox::Request::DefaultFolder) => self.set_voice_folder(None),
-                Some(readbox::Request::Pronunciation) => self.pronbox.open_panel(&self.voice.folder()),
                 None => {}
             }
         }
-        // The pronunciation list, beside the dialog.
+        // The pronunciation list: only its cross closes it.
         if let Some(icons) = self.icons.as_ref().filter(|_| !shelf) {
-            let changed = self.pronbox.show(ui.ctx(), top_bar.bottom, self.readbox.left(), self.db.as_ref(), self.path.as_deref(), icons, &colors);
+            let changed = self.pronbox.show(ui.ctx(), top_bar.bottom, self.db.as_ref(), self.path.as_deref(), icons, &colors);
             self.pron_changed(changed);
         }
         // A press outside the recent books popup closes it (html); its own button toggles it.
@@ -214,6 +216,13 @@ impl eframe::App for App {
             let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
             if at.is_some_and(|p| !self.display.contains(p) && !top_bar.display.is_some_and(|r| r.contains(p))) {
                 self.display.open = false;
+            }
+        }
+        // A press outside the read aloud dialog closes it; its own button toggles it. As above for an open list.
+        if self.readbox.open && !egui::Popup::is_any_open(ui.ctx()) {
+            let at = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+            if at.is_some_and(|p| !self.readbox.contains(p) && !top_bar.voice.is_some_and(|r| r.contains(p))) {
+                self.readbox.open = false;
             }
         }
         // A press outside the search closes it; its own button toggles it (user 2026-12-13, html has none).
@@ -482,8 +491,12 @@ impl eframe::App for App {
                 self.search.close();
                 self.display.open = !self.display.open;
             }
-            // Only its cross closes the dialog (html `#bv`: `hidden = false`).
-            Some(bar::Press::Voice) => self.readbox.open = true,
+            // As the display button: it closes the search first.
+            Some(bar::Press::Voice) => {
+                self.search.close();
+                self.readbox.open = !self.readbox.open;
+            }
+            Some(bar::Press::Pronunciation) => self.pronbox.open_panel(&self.voice.folder()),
             Some(bar::Press::Play) => {
                 let ctx = ui.ctx().clone();
                 self.toggle_reading(&ctx);

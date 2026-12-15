@@ -1,7 +1,8 @@
-//! The pronunciation list panel (`design.md` D3, row layout A): opened from the read aloud dialog. Not in the html, which has one
-//! text box in that dialog; the panel looks like its search panel (CSS 148-160), the tabs like the contents tabs (50-53). One row
-//! per rule, `word | spoken as | x`, for this book or for all books. A row with a fault is marked and not saved. `LLM paste` adds
-//! the rules of an LLM answer (existing words win), `Undo last paste` takes them out again.
+//! The pronunciation list panel (`design.md` D3, row layout A): opened from its button in the bar, closed by its cross only.
+//! Not in the html, which has one text box in the read aloud dialog; the panel looks like its search panel (CSS 148-160), the
+//! tabs like the contents tabs (50-53). One row per rule, `word | spoken as | x`, for this book or for all books. A row with a
+//! fault is marked and not saved. `LLM paste` adds the rules of an LLM answer (existing words win), `Undo last paste` takes
+//! them out again.
 
 use std::collections::HashSet;
 
@@ -107,8 +108,11 @@ impl PronBox {
         self.open && self.rect.is_some_and(|r| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))))
     }
 
-    /// Opens the panel. `folder`: the voice folder. The list is read again.
+    /// Opens the panel. `folder`: the voice folder. The list is read again. A panel that is open already is left as it is.
     pub fn open_panel(&mut self, folder: &std::path::Path) {
+        if self.open {
+            return;
+        }
         self.open = true;
         self.known = phonemes(folder);
         if !self.dirty {
@@ -215,9 +219,9 @@ impl PronBox {
         self.note = format!("Removed {gone} {}.", if gone == 1 { "rule" } else { "rules" });
     }
 
-    /// Shows the panel from `from` (lower edge of the bar) downwards, left of the read aloud dialog (`dialog`: its left edge) when
-    /// there is room. `book`: the path of the open book. True when the stored list changed.
-    pub fn show(&mut self, ctx: &egui::Context, from: f32, dialog: Option<f32>, db: Option<&Db>, book: Option<&str>, icons: &Icons, colors: &Colors) -> Result<bool, String> {
+    /// Shows the panel from `from` (lower edge of the bar) downwards, at the right edge. `book`: the path of the open book.
+    /// True when the stored list changed.
+    pub fn show(&mut self, ctx: &egui::Context, from: f32, db: Option<&Db>, book: Option<&str>, icons: &Icons, colors: &Colors) -> Result<bool, String> {
         if !self.open {
             self.rect = None;
             return Ok(false);
@@ -245,8 +249,7 @@ impl PronBox {
         }
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 2.0 * EDGE).max(200.0);
-        let right = dialog.map(|left| left - GAP).filter(|r| r - width >= screen.left() + EDGE).unwrap_or(screen.right() - EDGE);
-        let at = egui::pos2(right - width, from + TOP);
+        let at = egui::pos2(screen.right() - EDGE - width, from + TOP);
         let pad = PAD.round();
         let frame = egui::Frame::new()
             .fill(colors.ui)

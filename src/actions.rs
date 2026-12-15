@@ -91,6 +91,15 @@ impl App {
                 }
                 return;
             }
+            recents::Action::ClearChecked => {
+                let text = match self.db.as_ref().map(|db| crate::pronscan::clear_checked(db)) {
+                    Some(Err(e)) => e,
+                    _ => "Checked words cleared.".to_owned(),
+                };
+                self.message = Some((text, Instant::now()));
+                ctx.request_repaint();
+                return;
+            }
             recents::Action::ResetSettings => {
                 // Every setting back to its default; `keep_settings` writes them to the database.
                 look::reset();

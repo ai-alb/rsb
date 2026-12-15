@@ -15,7 +15,7 @@ const MARGIN: f32 = 8.0;
 const CLOSE: f32 = 28.0 * ZOOM;
 /// Key button width in the editor.
 const KEY_BUTTON: f32 = 150.0 * ZOOM;
-/// The key reset waits for a second press (`library::settings_rows` uses 1 and 2).
+/// The key reset waits for a second press (`library::settings_rows` uses 1, 2 and 4).
 const KEYS_MARK: u8 = 3;
 
 /// What the window asks the app to do.

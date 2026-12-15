@@ -349,8 +349,8 @@ fn bottom(ui: &mut egui::Ui, colors: &Colors, reading: bool) -> Option<Action> {
 }
 
 /// The library rows of the settings window: the data folder, the cover cache, the
-/// reset. `armed`: the button that waits for its second press (1 covers, 2 reset; the settings window uses 3 for its
-/// key reset), one at a time.
+/// reset, the checked words. `armed`: the button that waits for its second press (1 covers, 2 reset, 4 checked words; the settings
+/// window uses 3 for its key reset), one at a time.
 pub fn settings_rows(ui: &mut egui::Ui, armed: &mut u8, colors: &Colors, wide: f32) -> Option<Action> {
     let mut action = None;
     let small = widgets::font(12.0 * theme::ZOOM);
@@ -371,13 +371,18 @@ pub fn settings_rows(ui: &mut egui::Ui, armed: &mut u8, colors: &Colors, wide: f
     for (mark, label, again, note) in [
         (1, "Delete cover cache", "Press again to delete the covers", "Covers are made again when a book is opened."),
         (2, "Reset all settings", "Press again to reset all settings", "Text size, display, panel width and library view go back to their defaults. Books, positions and keys stay."),
+        (4, "Clear checked words", "Press again to clear the checked words", "LLM copy asks about every word again. Pronunciation rules stay."),
     ] {
         let waiting = *armed == mark;
         let edge = if waiting { theme::RED } else { colors.border };
         let text = if waiting { again } else { label };
         if widgets::danger(ui, text, small.clone(), pad, radius, Some(wide), Color32::TRANSPARENT, edge, colors.fg).clicked() {
             if waiting {
-                action = Some(if mark == 1 { Action::ClearCovers } else { Action::ResetSettings });
+                action = Some(match mark {
+                    1 => Action::ClearCovers,
+                    2 => Action::ResetSettings,
+                    _ => Action::ClearChecked,
+                });
                 *armed = 0;
             } else {
                 *armed = mark;

@@ -52,6 +52,12 @@ fn store(db: &Db, key: &str, value: &str) -> Result<(), String> {
     db.set_setting(key, value).map_err(|e| format!("Cannot save the checked words: {e}"))
 }
 
+/// Forget the checked words and the last copy, so that the next copy asks about every word again (settings window, user 2026-12-15).
+pub fn clear_checked(db: &Db) -> Result<(), String> {
+    store(db, CHECKED, "")?;
+    store(db, BATCH, "")
+}
+
 /// Keeps the words of a copy until its answer is pasted.
 pub fn keep_batch(db: &Db, words: &[String]) -> Result<(), String> {
     store(db, BATCH, &words.join("\n"))

@@ -28,6 +28,8 @@ pub enum Action {
     OpenFolder,
     ClearCovers,
     ResetSettings,
+    /// Forget which words the LLM copy has already asked about (v1.34).
+    ClearChecked,
     /// The gear button of the library.
     Settings,
 }

@@ -83,9 +83,11 @@ impl PronBox {
             for (word, said) in add {
                 self.next += 1;
                 self.undo.push(self.next);
+                self.news.insert(self.next);
                 self.rows.push(Row { id: self.next, word, said });
             }
             for (id, said) in fill.into_iter().chain(change) {
+                self.news.insert(id);
                 self.set_said(id, said);
             }
             self.dirty = true;

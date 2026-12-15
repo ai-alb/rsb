@@ -5,7 +5,7 @@
 //! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`). `Import…` adds the rules of a text
 //! file (`pronfile.rs`), asking where a word has another rule there; `Export…` writes the list on show. Under each row: how
 //! often the book has the word, a click goes to the first place. The add key puts the selected word in a new row (`add_word`).
-//! `LLM` on a row copies a prompt for that word only.
+//! `LLM` on a row copies a prompt for that word only. A row from `LLM paste` shows `new` until it is played or edited.
 //! Here: the panel's state, reading and writing the list. `merge.rs`: paste, import, export, undo. `draw.rs`: the drawing.
 
 use std::collections::HashSet;
@@ -64,6 +64,8 @@ pub struct PronBox {
     waiting: Option<std::time::Instant>,
     /// The rows that the last paste or import added: undo takes them out again.
     undo: Vec<u64>,
+    /// The rows that an LLM answer made or changed and the user has not played or edited since: they show `new` (P5).
+    news: HashSet<u64>,
     /// The rows that the last import changed, with what they said before: undo puts it back.
     replaced: Vec<(u64, String)>,
     /// Rows that the imported file says otherwise, with what it says: waiting for `Keep mine` or `Use file`.
@@ -239,6 +241,7 @@ impl PronBox {
         self.dirty = false;
         self.focus = None;
         self.undo.clear();
+        self.news.clear();
         self.replaced.clear();
         self.differ.clear();
         self.asked = None;

@@ -158,6 +158,9 @@ impl PronBox {
                             }
                             typing |= word.has_focus() || said.has_focus() || new.is_some();
                             self.dirty |= word.changed() || said.changed();
+                            if word.changed() || said.changed() {
+                                self.news.remove(&row.id);
+                            }
                             let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
                             if llm(ui, at, egui::Id::unique(("pronunciation llm", row.id)), !row.word.trim().is_empty(), colors) {
                                 one = Some(row.word.clone());
@@ -170,10 +173,21 @@ impl PronBox {
                         if let Some(fault) = fault {
                             library::put(ui, fault, widgets::font(11.0 * ZOOM), inner, 2, theme::RED);
                         }
-                        if let Some((times, block)) = self.uses.get(&row.word) {
-                            if pronuse::line(ui, times, inner, colors) {
-                                go = Some(block);
-                            }
+                        // Under the row: `new` for a row of an LLM answer (P5), and how often the book has the word.
+                        let fresh = self.news.contains(&row.id);
+                        let count = self.uses.get(&row.word);
+                        if fresh || count.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = GAP;
+                                if fresh {
+                                    pronuse::badge(ui);
+                                }
+                                if let Some((times, block)) = count {
+                                    if pronuse::line(ui, times, inner, colors) {
+                                        go = Some(block);
+                                    }
+                                }
+                            });
                         }
                     }
                 });
@@ -243,6 +257,7 @@ impl PronBox {
         let done = self.rows.iter().filter(|r| Some(r.id) != editing).map(|r| r.word.as_str());
         self.uses.after(book, done, go);
         if let Some((id, word)) = say {
+            self.news.remove(&id);
             if self.playing == Some(id) {
                 self.playing = None;
                 self.play = Some(None);
@@ -299,6 +314,7 @@ impl PronBox {
                 ctx.request_repaint();
             }
             self.rows.retain(|r| r.id != id);
+            self.news.remove(&id);
             self.dirty = true;
         }
         if add && self.key.is_some() {

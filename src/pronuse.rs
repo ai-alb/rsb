@@ -92,6 +92,13 @@ pub fn line(ui: &mut egui::Ui, times: usize, width: f32, colors: &Colors) -> boo
     response.clicked()
 }
 
+/// The `new` mark under a row that an LLM answer made or changed (P5), in the accent colour.
+pub fn badge(ui: &mut egui::Ui) {
+    let galley = widgets::text(ui, "new", widgets::bold(11.0 * ZOOM), 60.0 * ZOOM, 1);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    ui.painter().galley(rect.min, galley, theme::ACCENT);
+}
+
 /// The play button before a row: a box as the close box, accent under the pointer. While its sample plays it shows stop.
 /// Dim and dead without a word. True when clicked.
 #[allow(clippy::too_many_arguments)]

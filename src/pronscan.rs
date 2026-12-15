@@ -1,7 +1,7 @@
 //! `LLM copy` of the pronunciation list (`design.md` D3, LLM words): the words of the book that the voice may get wrong, each
 //! with the voice's guess and one sentence, as a prompt for an LLM. Its answer comes back through `LLM paste`. A word is one to
-//! check when no dictionary has it, or when the dictionaries have it in lower case only and the book writes it with a capital in
-//! the middle of sentences (a name). Words on a list and words checked before are left out.
+//! check when no dictionary has it. Words on a list, words checked before, cries (`kyaaaak`) and words written with capitals
+//! inside whose parts are all in a dictionary (`BlackBroZack`, said part by part) are left out.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,6 @@ use std::time::Instant;
 use eframe::egui;
 
 use crate::db::Db;
-use crate::g2p::{self, Json};
 use crate::names::Names;
 use crate::phonemize::Phonemizer;
 use crate::{blank, chunks, pron, voice, App};
@@ -155,16 +154,96 @@ struct Seen {
     middle: bool,
 }
 
-/// At most `EXAMPLE` characters of `sentence` round `word`, on one line, without `=` and `|` (they would look like the list).
+/// Where `word` is in `chars` as a whole word, in any case: not inside a longer run of letters and digits.
+fn whole_word(chars: &[char], word: &[char]) -> Option<usize> {
+    if word.is_empty() || word.len() > chars.len() {
+        return None;
+    }
+    let edge = |k: Option<usize>| k.and_then(|k| chars.get(k)).is_none_or(|c| !c.is_alphanumeric());
+    (0..=chars.len() - word.len()).find(|&i| {
+        chars[i..i + word.len()].iter().zip(word).all(|(a, b)| a.to_lowercase().eq(b.to_lowercase())) && edge(i.checked_sub(1)) && edge(Some(i + word.len()))
+    })
+}
+
+/// At most about `EXAMPLE` characters of `sentence` round `word`, on one line, without `=` and `|` (they would look like the
+/// list). Both cuts are at a space, never through a word, and the asked word stays whole; `\u{2026}` marks a cut end.
 fn example(sentence: &str, word: &str) -> String {
     let line = sentence.split_whitespace().collect::<Vec<_>>().join(" ").replace(['=', '|'], " ");
-    let count = line.chars().count();
-    if count <= EXAMPLE {
+    let chars: Vec<char> = line.chars().collect();
+    if chars.len() <= EXAMPLE {
         return line;
     }
-    let at = line.find(word).map_or(0, |i| line[..i].chars().count());
-    let from = at.saturating_sub(EXAMPLE / 2).min(count - EXAMPLE);
-    line.chars().skip(from).take(EXAMPLE).collect()
+    let want: Vec<char> = word.chars().collect();
+    let at = whole_word(&chars, &want).unwrap_or(0);
+    let space = |k: usize| chars[k].is_whitespace();
+    let mut from = at.saturating_sub(EXAMPLE / 2).min(chars.len() - EXAMPLE);
+    let mut to = from + EXAMPLE;
+    // A start inside a word moves on to the next space, but not past the asked word.
+    if from > 0 && !space(from - 1) {
+        if let Some(k) = (from..at.max(from)).find(|&k| space(k)) {
+            from = k + 1;
+        }
+    }
+    // An end inside a word moves back to the last space after the asked word, else on to the next space.
+    if to < chars.len() && !space(to - 1) && !space(to) {
+        let floor = (at + want.len()).clamp(from, to);
+        to = (floor..to).rev().find(|&k| space(k)).or_else(|| (to..chars.len()).find(|&k| space(k))).unwrap_or(chars.len());
+    }
+    let text: String = chars[from..to].iter().collect();
+    format!("{}{}{}", if from > 0 { "\u{2026}" } else { "" }, text.trim(), if to < chars.len() { "\u{2026}" } else { "" })
+}
+
+/// Honorifics that follow a name after a hyphen (`Gyeoul-nim`, `Jin-seok-ssi`).
+const HONORIFICS: [&str; 2] = ["nim", "ssi"];
+
+/// A word cut at the hyphen before an honorific: the name and the honorific, else the word whole. A rule for the name works
+/// inside the compound (`pron::apply` takes a hyphen as the edge of a word), so the name and the honorific are asked once each.
+fn honorific(word: &str) -> Vec<&str> {
+    if let Some(at) = word.rfind('-') {
+        let (stem, tail) = (&word[..at], &word[at + 1..]);
+        if !stem.is_empty() && HONORIFICS.iter().any(|h| tail.eq_ignore_ascii_case(h)) {
+            return vec![stem, tail];
+        }
+    }
+    vec![word]
+}
+
+/// A word with a lower case letter next to a capital (`BlackBroZack`) cut before each such capital, as the voice cuts it
+/// (`tokens.rs` `camel_len`). None when there is no such capital, the word has a hyphen or apostrophe, or a part is one letter.
+fn humps(word: &str) -> Option<Vec<&str>> {
+    if word.contains(['-', '\'', '\u{2019}']) {
+        return None;
+    }
+    let (mut parts, mut from, mut last) = (Vec::new(), 0, None::<char>);
+    for (at, c) in word.char_indices() {
+        if c.is_uppercase() && last.is_some_and(char::is_lowercase) {
+            parts.push(&word[from..at]);
+            from = at;
+        }
+        last = Some(c);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push(&word[from..]);
+    parts.iter().all(|p| p.chars().count() >= 2).then_some(parts)
+}
+
+/// A letter three times or more in a row (`kyaaaak`): a cry, not a word to ask about.
+fn stretched(word: &str) -> bool {
+    let (mut run, mut last) = (0, None::<char>);
+    for c in word.chars() {
+        if c.is_alphabetic() && last == Some(c) {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            run = 1;
+            last = Some(c);
+        }
+    }
+    false
 }
 
 /// Every different word of the texts (heading, text).
@@ -172,30 +251,33 @@ fn collect(texts: &[(bool, String)]) -> HashMap<String, Seen> {
     let mut all: HashMap<String, Seen> = HashMap::new();
     for (heading, text) in texts {
         for sentence in chunks::sentences(text) {
-            for (word, opens) in words(sentence) {
-                if word.chars().count() < 2 {
-                    continue;
-                }
-                let seen = all.entry(name(word)).or_default();
-                seen.count += 1;
-                let shout = word.chars().all(|c| !c.is_lowercase());
-                let capital = !shout && word.chars().next().is_some_and(char::is_uppercase);
-                // A heading has capitals on every word: they tell nothing.
-                let middle = capital && !opens && !*heading;
-                if middle {
-                    seen.capital += 1;
-                } else if word.chars().all(|c| !c.is_uppercase()) {
-                    seen.lower += 1;
-                }
-                if capital && seen.named.is_none() {
-                    seen.named = Some(word.to_owned());
-                }
-                if seen.count == 1 {
-                    seen.first = word.to_owned();
-                }
-                if seen.count == 1 || (middle && !seen.middle) {
-                    seen.example = example(sentence, word);
-                    seen.middle = middle;
+            for (whole, first) in words(sentence) {
+                for (n, word) in honorific(whole).into_iter().enumerate() {
+                    let opens = first && n == 0;
+                    if word.chars().count() < 2 {
+                        continue;
+                    }
+                    let seen = all.entry(name(word)).or_default();
+                    seen.count += 1;
+                    let shout = word.chars().all(|c| !c.is_lowercase());
+                    let capital = !shout && word.chars().next().is_some_and(char::is_uppercase);
+                    // A heading has capitals on every word: they tell nothing.
+                    let middle = capital && !opens && !*heading;
+                    if middle {
+                        seen.capital += 1;
+                    } else if word.chars().all(|c| !c.is_uppercase()) {
+                        seen.lower += 1;
+                    }
+                    if capital && seen.named.is_none() {
+                        seen.named = Some(word.to_owned());
+                    }
+                    if seen.count == 1 {
+                        seen.first = word.to_owned();
+                    }
+                    if seen.count == 1 || (middle && !seen.middle) {
+                        seen.example = example(sentence, word);
+                        seen.middle = middle;
+                    }
                 }
             }
         }
@@ -203,21 +285,12 @@ fn collect(texts: &[(bool, String)]) -> HashMap<String, Seen> {
     all
 }
 
-/// The words that a dictionary file has in lower case only (`may`, not `May` beside it).
-fn lower_only(text: &str, out: &mut HashSet<String>, capitals: &mut HashSet<String>) {
-    let Json::Obj(map) = g2p::read(text) else { return };
-    for word in map.keys() {
-        if word.chars().all(|c| !c.is_uppercase()) {
-            out.insert(word.clone());
-        } else {
-            capitals.insert(word.to_lowercase());
-        }
-    }
-}
-
-/// The word is in a dictionary as the voice looks it up, whole or in each of its parts at the hyphens.
+/// The word is in a dictionary as the voice looks it up: whole, in each of its parts at the hyphens, or in each of its parts
+/// cut at the capitals inside it.
 fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
-    phonemizer.knows(word) || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
+    phonemizer.knows(word)
+        || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
+        || humps(word).is_some_and(|parts| parts.iter().all(|p| phonemizer.knows(p)))
 }
 
 /// The rules of the prompt, after its first line (`HEADER`). The symbols are the ones the British dictionaries and the voice share
@@ -265,21 +338,17 @@ fn scan(folder: &Path, texts: &[(bool, String)], skip: &HashSet<String>) -> Resu
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let (gold, silver) = (read(&gold)?, read(&silver)?);
     let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
-    let (mut lower, mut capitals) = (HashSet::new(), HashSet::new());
-    lower_only(&gold, &mut lower, &mut capitals);
-    lower_only(&silver, &mut lower, &mut capitals);
     let mut found: Vec<(String, String, usize, String)> = Vec::new();
     for (key, seen) in collect(texts) {
-        if skip.contains(&key) {
+        if skip.contains(&key) || stretched(&key) {
             continue;
         }
-        let name_like = seen.capital >= 2 && seen.capital > seen.lower && lower.contains(&key) && !capitals.contains(&key);
         let written = match (&seen.named, seen.lower > seen.capital) {
             (Some(named), false) => named.clone(),
             (_, true) => key.clone(),
             (None, false) => seen.first.clone(),
         };
-        if name_like || !answered(&phonemizer, &written) {
+        if !answered(&phonemizer, &written) {
             found.push((key, written, seen.count, seen.example));
         }
     }

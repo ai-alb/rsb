@@ -1,7 +1,9 @@
 //! The part of book CSS that is honoured. Theme still wins: colour, background, font family, body size,
 //! line height and paragraph margins are never taken from the book.
 
-use simplecss::{AttributeOperator, DeclarationTokenizer, Element, PseudoClass, StyleSheet};
+use std::collections::HashMap;
+
+use simplecss::{AttributeOperator, DeclarationTokenizer, Element, PseudoClass, Selector, SelectorToken, SelectorTokenizer, StyleSheet};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Align {
@@ -74,6 +76,82 @@ impl Element for El<'_, '_> {
             PseudoClass::Link => self.0.attribute("href").is_some(),
             _ => false,
         }
+    }
+}
+
+/// What the last part of a selector needs from the element, so that most rules are never tried on most elements (R40).
+enum Key {
+    Id(String),
+    Class(String),
+    Tag(String),
+    /// Anything else, or a selector that could not be read back: always tried.
+    Open,
+}
+
+/// The key of a rule: one thing every matching element must have. Read back from the printed selector; a doubt gives `Open`.
+fn key(selector: &Selector) -> Key {
+    let text = selector.to_string();
+    let (mut tag, mut class, mut id) = (None, None, None);
+    let plain = |v: &str| !v.is_empty() && !v.contains(|c: char| c.is_whitespace() || c == '\'' || c == '"');
+    for token in SelectorTokenizer::from(text.as_str()) {
+        match token {
+            // Only the last part counts: what stands before a combinator is another element.
+            Ok(SelectorToken::DescendantCombinator | SelectorToken::ChildCombinator | SelectorToken::AdjacentCombinator) => (tag, class, id) = (None, None, None),
+            Ok(SelectorToken::TypeSelector(name)) if plain(name) => tag = Some(name.to_owned()),
+            Ok(SelectorToken::AttributeSelector("class", AttributeOperator::Contains(v))) if plain(v) && class.is_none() => class = Some(v.to_owned()),
+            Ok(SelectorToken::AttributeSelector("id", AttributeOperator::Matches(v))) if plain(v) && id.is_none() => id = Some(v.to_owned()),
+            Ok(_) => {}
+            Err(_) => return Key::Open,
+        }
+    }
+    match (id, class, tag) {
+        (Some(v), _, _) => Key::Id(v),
+        (None, Some(v), _) => Key::Class(v),
+        (None, None, Some(v)) => Key::Tag(v),
+        _ => Key::Open,
+    }
+}
+
+/// A style sheet with its rules filed by the tag, class or id they need (R40): an element is matched against the rules that
+/// can apply to it, not against every rule of the sheet.
+pub struct Sheet<'a> {
+    sheet: StyleSheet<'a>,
+    by_tag: HashMap<String, Vec<usize>>,
+    by_class: HashMap<String, Vec<usize>>,
+    by_id: HashMap<String, Vec<usize>>,
+    open: Vec<usize>,
+}
+
+impl<'a> Sheet<'a> {
+    pub fn parse(text: &'a str) -> Self {
+        let sheet = StyleSheet::parse(text);
+        let (mut by_tag, mut by_class, mut by_id, mut open) = (HashMap::new(), HashMap::new(), HashMap::new(), Vec::new());
+        for (i, rule) in sheet.rules.iter().enumerate() {
+            match key(&rule.selector) {
+                Key::Id(v) => by_id.entry(v).or_insert_with(Vec::new).push(i),
+                Key::Class(v) => by_class.entry(v).or_insert_with(Vec::new).push(i),
+                Key::Tag(v) => by_tag.entry(v).or_insert_with(Vec::new).push(i),
+                Key::Open => open.push(i),
+            }
+        }
+        Self { sheet, by_tag, by_class, by_id, open }
+    }
+
+    /// The rules that match `node`, in the order of the sheet.
+    fn matching<'s>(&'s self, node: roxmltree::Node, element: &El, found: &mut Vec<&'s simplecss::Rule<'a>>) {
+        let mut at: Vec<usize> = self.open.clone();
+        at.extend(self.by_tag.get(node.tag_name().name()).into_iter().flatten());
+        if !self.by_class.is_empty() {
+            for class in node.attribute("class").unwrap_or("").split(' ') {
+                at.extend(self.by_class.get(class).into_iter().flatten());
+            }
+        }
+        if let Some(id) = node.attribute("id") {
+            at.extend(self.by_id.get(id).into_iter().flatten());
+        }
+        at.sort_unstable();
+        at.dedup();
+        found.extend(at.into_iter().map(|i| &self.sheet.rules[i]).filter(|r| r.selector.matches(element)));
     }
 }
 
@@ -170,7 +248,7 @@ fn apply(name: &str, value: &str, parent: &Style, c: &mut Computed, raw: &mut Ra
 }
 
 /// UA defaults, then matching rules by specificity, then the `style` attribute, then `!important`.
-pub fn compute(node: roxmltree::Node, parent: &Style, sheets: &[&StyleSheet]) -> Computed {
+pub fn compute(node: roxmltree::Node, parent: &Style, sheets: &[&Sheet]) -> Computed {
     let tag = node.tag_name().name();
     let mut c = Computed { style: *parent, ..Default::default() };
     let mut raw = Raw::default();
@@ -206,7 +284,10 @@ pub fn compute(node: roxmltree::Node, parent: &Style, sheets: &[&StyleSheet]) ->
     }
 
     let element = El(node);
-    let mut rules: Vec<_> = sheets.iter().flat_map(|sheet| sheet.rules.iter()).filter(|r| r.selector.matches(&element)).collect();
+    let mut rules = Vec::new();
+    for sheet in sheets {
+        sheet.matching(node, &element, &mut rules);
+    }
     rules.sort_by_key(|r| r.selector.specificity());
     let inline: Vec<_> = DeclarationTokenizer::from(node.attribute("style").unwrap_or("")).collect();
     for important in [false, true] {

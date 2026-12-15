@@ -2,10 +2,8 @@
 
 use std::collections::HashMap;
 
-use simplecss::StyleSheet;
-
 use crate::contents;
-use crate::css::{Align, Style};
+use crate::css::{Align, Sheet, Style};
 use crate::walk::{self, Ctx};
 use crate::pictures::{self, Picture};
 
@@ -272,7 +270,7 @@ pub fn open(data: &[u8], near: Option<(usize, usize)>) -> Result<Book, &'static 
             Some((path, text))
         })
         .collect();
-    let sheets: HashMap<&str, StyleSheet> = css.iter().map(|(path, text)| (path.as_str(), StyleSheet::parse(text))).collect();
+    let sheets: HashMap<&str, Sheet> = css.iter().map(|(path, text)| (path.as_str(), Sheet::parse(text))).collect();
     for (position, item) in items.iter().enumerate().take(window.end).skip(window.start) {
         let path = item.attribute("idref").and_then(|id| manifest.get(id)).map(|href| resolve(base, href));
         let chapter = path
@@ -297,8 +295,8 @@ pub fn open(data: &[u8], near: Option<(usize, usize)>) -> Result<Book, &'static 
                     let pictures = &mut book.pictures;
                     let file = path.as_deref().unwrap_or("");
                     let own: String = doc.descendants().filter(|n| n.tag_name().name() == "style").filter_map(|n| n.text()).collect();
-                    let own = StyleSheet::parse(&own);
-                    let mut used: Vec<&StyleSheet> = doc
+                    let own = Sheet::parse(&own);
+                    let mut used: Vec<&Sheet> = doc
                         .descendants()
                         .filter(|n| n.tag_name().name() == "link" && n.attribute("rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet")))
                         .filter_map(|n| sheets.get(resolve(dir, n.attribute("href")?).as_str()))

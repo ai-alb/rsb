@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use simplecss::StyleSheet;
-
-use crate::css::{self, Style};
+use crate::css::{self, Sheet, Style};
 use crate::epub::{resolve, Block, Call, Link, Span};
 
 /// Text of the block being read, with its styled stretches.
@@ -85,7 +83,7 @@ pub struct Ctx<'a, 's> {
     pub anchors: &'a mut HashMap<(String, String), (usize, usize)>,
     pub links: &'a mut Vec<Link>,
     /// Style sheets of this file.
-    pub sheets: &'a [&'a StyleSheet<'s>],
+    pub sheets: &'a [&'a Sheet<'s>],
 }
 
 /// A link a reader can follow: http(s) / mailto, or a place in this book. Other schemes are ignored.

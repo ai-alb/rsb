@@ -18,6 +18,8 @@ use crate::{blank, chunks, pron, voice, App};
 
 /// Words in one copy.
 const BATCH_SIZE: usize = 200;
+/// Words in a selection for the right-click `LLM copy`, at most (user 2026-12-15: 6).
+const MOST_WORDS: usize = 6;
 /// Characters of the example sentence, at most.
 const EXAMPLE: usize = 160;
 /// Database keys: the words checked before (all books), and the words of the last copy.
@@ -323,10 +325,10 @@ fn start(ctx: &egui::Context, folder: PathBuf, texts: Vec<(bool, String)>, skip:
     receive
 }
 
-/// The words of a selection for the right-click `LLM copy`: one to three, as written.
+/// The words of a selection for the right-click `LLM copy`: one to `MOST_WORDS`, as written.
 fn pick(selection: &str) -> Option<Vec<String>> {
     let found: Vec<String> = words(selection).into_iter().map(|(word, _)| word.to_owned()).collect();
-    (!found.is_empty() && found.len() <= 3).then_some(found)
+    (!found.is_empty() && found.len() <= MOST_WORDS).then_some(found)
 }
 
 /// How often the book has the words of `phrase` one after the other (in any case), and the first sentence that has them.
@@ -348,7 +350,7 @@ fn find(texts: &[(bool, String)], phrase: &[String]) -> (usize, String) {
     (count, first)
 }
 
-/// The prompt of one selected word (or two or three): its row has the times and the first sentence of the book.
+/// The prompt of one selected word (or up to `MOST_WORDS`): its row has the times and the first sentence of the book.
 fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String]) -> Result<Scan, String> {
     let [_dll, _model, _config, gold, silver, _names_model, _names_json, tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
@@ -369,7 +371,7 @@ impl App {
             return;
         }
         let Some(phrase) = pick(selection) else {
-            self.message = Some(("Select one to three words.".to_owned(), Instant::now()));
+            self.message = Some(("Select one to six words.".to_owned(), Instant::now()));
             return;
         };
         if self.word_job.is_some() {

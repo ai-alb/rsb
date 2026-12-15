@@ -119,6 +119,8 @@ struct App {
     bar_moved: f32,
     /// First block on screen.
     top: usize,
+    /// The characters of the open book, for the time left in the chapter.
+    count: left::Count,
     /// Block to bring back to the top after a re-layout.
     restore: Option<usize>,
     /// First block on screen before each link jump, newest last (Back).

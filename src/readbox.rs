@@ -32,6 +32,8 @@ pub struct ReadBox {
     pub open: bool,
     /// Where the dialog was last drawn.
     rect: Option<egui::Rect>,
+    /// The voice folder and the files it lacks, looked up when the dialog opens or the folder changes (R34).
+    files: Option<(std::path::PathBuf, Vec<&'static str>)>,
 }
 
 impl ReadBox {
@@ -49,6 +51,7 @@ impl ReadBox {
     pub fn show(&mut self, ctx: &egui::Context, from: f32, colors: &Colors, voice: &mut Voice) -> Option<Request> {
         if !self.open {
             self.rect = None;
+            self.files = None;
             return None;
         }
         let screen = ctx.content_rect();
@@ -66,7 +69,11 @@ impl ReadBox {
         let mut request = None;
         let (mut pick, mut speed, mut volume, mut highlight) = (voice.pick, voice::speed(), voice::volume(), voice::highlight());
         let folder = voice.folder();
-        let missing: Vec<&str> = voice::FILES.into_iter().filter(|name| !folder.join(name).is_file()).collect();
+        if self.files.as_ref().is_none_or(|(f, _)| *f != folder) {
+            let lacks = voice::FILES.into_iter().filter(|name| !folder.join(name).is_file()).collect();
+            self.files = Some((folder.clone(), lacks));
+        }
+        let missing: Vec<&str> = self.files.as_ref().map(|(_, lacks)| lacks.clone()).unwrap_or_default();
         let area = egui::Area::new(egui::Id::unique("read aloud dialog")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);

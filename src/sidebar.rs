@@ -354,9 +354,12 @@ fn contents(ui: &mut egui::Ui, book: Option<&Book>, top: usize, filter: &str, ce
     scroller(ui, "contents list", glide, |ui| {
         ui.add_space(6.0 * theme::ZOOM);
         for (i, entry) in book.toc.iter().enumerate() {
-            let lower = entry.title.to_lowercase();
-            if !words.iter().all(|w| lower.contains(w.as_str())) {
-                continue;
+            // Lower case only when there is a filter (R48): the title is copied for each entry in each frame otherwise.
+            if !words.is_empty() {
+                let lower = entry.title.to_lowercase();
+                if !words.iter().all(|w| lower.contains(w.as_str())) {
+                    continue;
+                }
             }
             shown += 1;
             let is_current = current == Some(i);

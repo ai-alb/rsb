@@ -113,17 +113,21 @@ fn notes<'a>(book: &'a Book, block: &'a Block) -> impl Iterator<Item = (usize, u
 /// Each line is looked up in the blocks; the first block that has it with a call-out inside decides. No such block, or nothing
 /// left without the marks: the text as it is. Other text (links, brackets, other scripts) stays: it is the user's copy.
 pub fn selection(book: &Book, text: &str) -> String {
-    text.split('\n').map(|line| without_notes(book, line)).collect::<Vec<_>>().join("\n")
+    // The lines of a selection lie one after the other in the book: each is looked up from the block of the line before (R37).
+    let mut hint = 0;
+    text.split('\n').map(|line| without_notes(book, line, &mut hint)).collect::<Vec<_>>().join("\n")
 }
 
-fn without_notes(book: &Book, line: &str) -> String {
+fn without_notes(book: &Book, line: &str, hint: &mut usize) -> String {
     // A zero width glyph stands before an indented block (`inline.rs`); it is no text of the block.
     let probe = line.replace('\u{200B}', "");
     if probe.trim().is_empty() {
         return line.to_owned();
     }
-    for block in &book.blocks {
+    let start = (*hint).min(book.blocks.len());
+    for (n, block) in book.blocks.iter().enumerate().skip(start).chain(book.blocks.iter().enumerate().take(start)) {
         let Some(from) = block.text.find(probe.as_str()) else { continue };
+        *hint = n;
         let to = from + probe.len();
         let marks: Vec<(usize, usize)> = notes(book, block).filter(|&(a, b)| a < to && b > from).collect();
         if marks.is_empty() {

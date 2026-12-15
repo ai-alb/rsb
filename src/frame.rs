@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::{bar, copymenu, define, fonts, keys, left, library, look, prefs, readbox, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
+use crate::{bar, copymenu, define, fonts, keys, library, look, prefs, readbox, scroll, theme, view, voice, App, Hits, BAR_INPUT, BAR_SLIDE, BODY_SIZE, FLASH, MESSAGE_TIME, SAVE_EVERY, SIZE_RANGE, ZOOM_SHOWN};
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
@@ -168,7 +168,7 @@ impl eframe::App for App {
         let title = self.book.as_ref().map_or("rsbk", |b| if b.title.is_empty() { "rsbk" } else { b.title.as_str() });
         // Not known while only part of the book is in.
         let percent = self.book.as_ref().filter(|b| !b.partial).map(|b| (self.top * 100 / b.blocks.len().saturating_sub(1).max(1)).min(100));
-        let left = self.book.as_ref().and_then(|b| left::minutes(b, self.top));
+        let left = self.book.as_ref().and_then(|b| self.count.minutes(self.opened, b, self.top));
         let state = bar::State { title, percent, left, contents_open: self.sidebar.open && !self.sidebar.peek && !self.sidebar.popping(), recents_open: self.show_recents, search_open: self.search.open, display_open: self.display.open, reading: self.voice.busy(), paused: self.voice.paused(), read_open: self.readbox.open, pron_open: self.pronbox.open, settings_open: self.prefs.open, theme: look::theme(), has_recents: !self.recents.list.is_empty(), flash };
         // Slide the bar: the book gives or takes the room, and keeps its text where it is.
         let aim = if self.bar_hidden && self.book.is_some() { 1.0 } else { 0.0 };

@@ -477,7 +477,8 @@ fn perform(
                 }
             }
             (None, _) => {
-                if asked != Some((at, word)) {
+                // Not at the end of the book: the last sentence would be made again and never played (R55).
+                if asked != Some((at, word)) && !control.ended.load(Ordering::Relaxed) {
                     ask.send((at, speed(), word)).map_err(|_| gone())?;
                     asked = Some((at, word));
                 }

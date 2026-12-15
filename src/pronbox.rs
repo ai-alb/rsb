@@ -116,7 +116,7 @@ fn faults(rows: &[Row], known: Option<&HashSet<char>>) -> Vec<Option<String>> {
                 return None;
             }
             let found = fault(&word, said, known);
-            if found.is_none() && !seen.insert(word.to_lowercase()) {
+            if found.is_none() && !seen.insert(crate::pron::same(&word)) {
                 return Some("This word is already in the list.".to_owned());
             }
             found

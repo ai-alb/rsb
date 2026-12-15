@@ -84,7 +84,7 @@ impl<'a> Clause<'a> {
     /// The clause cut in two at a space near the middle, for a clause too long for one call (html `splitAt`, `research.md` N15). The
     /// cut is just after the white space, so each half has no white space at its ends. Preferred: after `, ; : ) ]`, a dash or a quote, if
     /// that space is within a quarter of the length from the middle; else any space within 40 % of it; else the nearest space at any
-    /// distance (R14, user 2026-12-15; the html has none): the nearest one wins. None when the clause has no inner space.
+    /// distance (R14, user 2026-12-15; the html has none): the nearest one wins. No space at all: cut in the middle at a char. None for one char.
     pub fn halves(&self) -> Option<(Clause<'a>, Clause<'a>)> {
         let chars: Vec<(usize, char)> = self.text().char_indices().collect();
         let n = chars.len();
@@ -117,7 +117,11 @@ impl<'a> Clause<'a> {
             }
             i = k;
         }
-        let (stop, next, _) = strong.or(weak).or(any)?;
+        let Some((stop, next, _)) = strong.or(weak).or(any) else {
+            // No inner space (a long unbroken string): cut in the middle at a char, or its end is never read (R33).
+            let (cut, _) = *chars.get(n / 2).filter(|_| n > 1)?;
+            return Some((Clause { to: self.from + cut, ..*self }, Clause { from: self.from + cut, ..*self }));
+        };
         let first = Clause { to: self.from + stop, ..*self };
         let second = Clause { from: self.from + next, ..*self };
         Some((first, second))

@@ -278,6 +278,7 @@ impl eframe::App for App {
             }
         }
         egui::CentralPanel::default().show(ui, |ui| {
+            let mut shown = false;
             if let Some((text, since)) = &self.message {
                 let left = MESSAGE_TIME.saturating_sub(since.elapsed());
                 if left.is_zero() {
@@ -285,7 +286,12 @@ impl eframe::App for App {
                 } else {
                     ui.colored_label(ui.visuals().warn_fg_color, text);
                     ui.ctx().request_repaint_after(left);
+                    shown = true;
                 }
+            }
+            // Stays while the database is closed: nothing is saved then (R39).
+            if !shown && self.db.is_none() {
+                ui.colored_label(ui.visuals().warn_fg_color, "Nothing is saved: the database could not be opened.");
             }
             if shelf {
                 let reading = self.path.as_deref().filter(|_| self.book.is_some());

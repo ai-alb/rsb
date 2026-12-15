@@ -92,6 +92,21 @@ impl Db {
         Ok(Db(c))
     }
 
+    /// Runs the writes of `f` as one commit (one disk flush instead of one per write); nothing stays when one fails.
+    pub fn batch<T>(&self, f: impl FnOnce(&Db) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        self.0.execute_batch("BEGIN")?;
+        match f(self) {
+            Ok(v) => {
+                self.0.execute_batch("COMMIT")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = self.0.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
     pub fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
         self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
     }

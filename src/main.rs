@@ -92,6 +92,8 @@ const BAR_SLIDE: f32 = 0.22;
 const BAR_INPUT: Duration = Duration::from_millis(800);
 /// The reading position is written at most this often (and on exit).
 const SAVE_EVERY: Duration = Duration::from_secs(1);
+/// A database that could not be opened is tried again this often.
+const DB_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct App {
@@ -139,6 +141,8 @@ struct App {
     note: note::Preview,
     /// None: the database could not be opened.
     db: Option<db::Db>,
+    /// When the database was last tried again (`reopen_db`).
+    db_tried: Option<Instant>,
     /// Full path of the open book.
     path: Option<String>,
     /// First block on screen as last written, and when.

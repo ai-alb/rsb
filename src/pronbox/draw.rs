@@ -326,8 +326,13 @@ impl PronBox {
             ctx.request_repaint();
         }
         // Written once no box has the keyboard, and at once when the list or the panel is left.
+        // A list that cannot be written still lets the tab and the close box work (R44): the error is given after.
+        let mut failed = None;
         if !typing || close || tab != self.all {
-            saved |= self.save(db)?;
+            match self.save(db) {
+                Ok(done) => saved |= done,
+                Err(e) => failed = Some(e),
+            }
         }
         if tab != self.all {
             self.all = tab;
@@ -336,7 +341,7 @@ impl PronBox {
         if close {
             self.open = false;
         }
-        Ok(saved)
+        failed.map_or(Ok(saved), Err)
     }
 }
 

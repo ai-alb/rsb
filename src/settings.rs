@@ -75,7 +75,7 @@ impl App {
     /// Writes every key binding (the user changed one, or reset them).
     pub fn save_keys(&mut self) {
         let Some(db) = &self.db else { return };
-        let done = keys::ALL.iter().try_for_each(|a| db.set_setting(a.db_key(), &keys::encode(keys::get(*a))));
+        let done = db.batch(|db| keys::ALL.iter().try_for_each(|a| db.set_setting(a.db_key(), &keys::encode(keys::get(*a)))));
         if let Err(e) = done {
             self.message = Some((format!("Cannot save the keys: {e}"), Instant::now()));
         }
@@ -112,18 +112,24 @@ impl App {
             return;
         }
         let Some(db) = &self.db else { return };
-        let mut done = db.set_setting(SIZE, &now.0.to_string());
-        done = done.and_then(|()| db.set_setting(PANEL_WIDTH, &now.1.unwrap_or(0.0).to_string()));
-        done = done.and_then(|()| db.set_setting(SHELF_GRID, if (now.3).0 { "1" } else { "0" }));
-        done = done.and_then(|()| db.set_setting(SHELF_SCALE, &(now.3).1.to_string()));
-        done = done.and_then(|()| db.set_setting(VOICE_SPEED, &(now.4).0.to_string()));
-        done = done.and_then(|()| db.set_setting(VOICE_VOLUME, &(now.4).1.to_string()));
-        done = done.and_then(|()| db.set_setting(VOICE_HIGHLIGHT, &(now.4).2.to_string()));
-        for (key, v) in look::KEYS.iter().zip(now.2) {
-            done = done.and_then(|()| db.set_setting(key, &v.to_string()));
-        }
+        let done = db.batch(|db| {
+            db.set_setting(SIZE, &now.0.to_string())?;
+            db.set_setting(PANEL_WIDTH, &now.1.unwrap_or(0.0).to_string())?;
+            db.set_setting(SHELF_GRID, if (now.3).0 { "1" } else { "0" })?;
+            db.set_setting(SHELF_SCALE, &(now.3).1.to_string())?;
+            db.set_setting(VOICE_SPEED, &(now.4).0.to_string())?;
+            db.set_setting(VOICE_VOLUME, &(now.4).1.to_string())?;
+            db.set_setting(VOICE_HIGHLIGHT, &(now.4).2.to_string())?;
+            for (key, v) in look::KEYS.iter().zip(now.2) {
+                db.set_setting(key, &v.to_string())?;
+            }
+            Ok(())
+        });
+        // A write that failed is tried again after `SAVE_EVERY` (R38): the values as last written stay.
         if let Err(e) = done {
             self.message = Some((format!("Cannot save the settings: {e}"), Instant::now()));
+            self.stored.at = Some(Instant::now());
+            return;
         }
         self.stored = Stored { values: now, at: Some(Instant::now()) };
     }

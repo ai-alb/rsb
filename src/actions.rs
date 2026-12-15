@@ -6,7 +6,7 @@ use std::time::Instant;
 use eframe::egui;
 
 use crate::panels::{block_at, position};
-use crate::{db, epub, fonts, look, pictures, recents, theme, App, HISTORY, START_SIZE};
+use crate::{db, epub, fonts, look, pictures, recents, theme, App, DB_RETRY, HISTORY, START_SIZE};
 
 impl App {
     /// Adds the book to the recent list, with its cover. Returns the block it was left at.
@@ -30,8 +30,26 @@ impl App {
         }
     }
 
+    /// The database could not be opened: tries again, at most every `DB_RETRY`. The open book goes on the recent list then (R39).
+    fn reopen_db(&mut self) {
+        if self.db.is_some() || self.db_tried.is_some_and(|t| t.elapsed() < DB_RETRY) {
+            return;
+        }
+        self.db_tried = Some(Instant::now());
+        let Ok(db) = db::Db::open() else { return };
+        self.db = Some(db);
+        self.refresh_recents();
+        self.load_bookmarks();
+        if let Some(book) = self.book.take() {
+            self.remember(&book);
+            self.book = Some(book);
+        }
+        self.message = Some(("The database works again.".to_owned(), Instant::now()));
+    }
+
     /// Writes the reading position of the open book.
     pub fn save(&mut self) {
+        self.reopen_db();
         let (Some(db), Some(path), Some(book)) = (&self.db, &self.path, &self.book) else { return };
         // Nothing is written from a partial book: its percent would be wrong. The whole book is in shortly.
         if book.partial {

@@ -217,6 +217,8 @@ impl Sidebar {
     pub fn show(&mut self, ctx: &egui::Context, from: f32, book: Option<&Book>, top: usize, marks: &[Bookmark], icons: &Icons, colors: &Colors) -> Option<Action> {
         if !self.open {
             self.rect = None;
+            // A press of `Remove all bookmarks` does not wait for the next time the panel opens (R47).
+            self.confirm = false;
             return None;
         }
         let mut act = None;

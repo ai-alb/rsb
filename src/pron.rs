@@ -76,7 +76,7 @@ pub fn load(db: Option<&Db>, book: Option<&str>) -> Vec<Rule> {
     let mut by_word: HashMap<String, String> = HashMap::new();
     for list in &lists {
         for (word, said) in parse(list) {
-            by_word.insert(word.to_lowercase(), said);
+            by_word.insert(same(&word), said);
         }
     }
     let mut rules: Vec<Rule> = by_word
@@ -101,6 +101,11 @@ fn apostrophe(c: char) -> char {
     } else {
         c
     }
+}
+
+/// A word as the rules are matched: `key` with one kind of apostrophe, so that `O'Brien` and `O\u{2019}Brien` are one word (R45).
+pub fn same(word: &str) -> String {
+    key(word).chars().map(apostrophe).collect()
 }
 
 /// A word as a rule has it: lower case, one space between words.

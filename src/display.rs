@@ -338,7 +338,7 @@ fn number_box(ui: &mut egui::Ui, name: &str, value: &mut f32, range: &RangeInclu
     let edit = boxed.inner.response;
     if edit.changed() {
         ui.ctx().data_mut(|d| d.insert_temp(id, text.clone()));
-        if let Ok(typed) = text.trim().replace(',', ".").parse::<f32>() {
+        if let Some(typed) = text.trim().replace(',', ".").parse::<f32>().ok().filter(|v| v.is_finite()) {
             *value = typed.clamp(*range.start(), *range.end());
         }
     } else if !edit.has_focus() {

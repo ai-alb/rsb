@@ -296,7 +296,7 @@ fn field(ui: &mut egui::Ui, id: egui::Id, text: &mut String, hint: &str, width: 
             .desired_width((width - 18.0).max(10.0))
             .show(ui)
     });
-    let edit = boxed.inner.response;
+    let edit = boxed.inner.response.response;
     if boxed.response.hovered() || edit.has_focus() {
         ui.painter().rect_stroke(boxed.response.rect, RADIUS, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
     }

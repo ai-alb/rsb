@@ -335,9 +335,10 @@ fn joined(phonemizer: &Phonemizer, word: &str) -> bool {
     (6..=30).contains(&c.len()) && c.iter().all(|ch| ch.is_alphabetic()) && split_in(phonemizer, &c, 3)
 }
 
-/// The word is in a dictionary, or has a known ending (`suffixed`), or is made of known words (`joined`).
+/// The word is in a dictionary, or (written in lower case) has a known ending (`suffixed`) or is made of known words (`joined`).
+/// A name written with a capital is not: `Krueger` = `kru` + `eger`, `Crochen` = `croc` + `hen` are not said as their parts.
 fn known_part(phonemizer: &Phonemizer, part: &str) -> bool {
-    phonemizer.knows(part) || suffixed(phonemizer, part) || joined(phonemizer, part)
+    phonemizer.knows(part) || (part.chars().next().is_some_and(char::is_lowercase) && (suffixed(phonemizer, part) || joined(phonemizer, part)))
 }
 
 /// The word is in a dictionary as the voice looks it up, or each of its parts is: cut at the capitals inside it (`humps`), or at

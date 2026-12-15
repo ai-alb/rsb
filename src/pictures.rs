@@ -118,21 +118,29 @@ pub enum Shown<'a> {
 }
 
 impl Textures {
+    /// Takes every picture whose thread has finished, also those no longer near the screen: a finished job must not hold one of
+    /// the `MAX_JOBS` places for ever (R57).
+    fn collect(&mut self, ctx: &egui::Context) {
+        let mut finished = Vec::new();
+        for (n, rx) in &self.wait {
+            match rx.try_recv() {
+                Ok(image) => finished.push((*n, image)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => finished.push((*n, None)),
+            }
+        }
+        for (n, image) in finished {
+            self.wait.remove(&n);
+            let handle = image.map(|image| ctx.load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR));
+            self.done.insert(n, handle);
+        }
+    }
+
     /// The texture of picture `n`. Starts the decode of `data` when it has not been asked for; the thread repaints when done.
     pub fn get(&mut self, ctx: &egui::Context, n: usize, data: &[u8]) -> Shown<'_> {
-        if let Some(rx) = self.wait.get(&n) {
-            match rx.try_recv() {
-                Ok(image) => {
-                    self.wait.remove(&n);
-                    let handle = image.map(|image| ctx.load_texture(format!("picture{n}"), image, egui::TextureOptions::LINEAR));
-                    self.done.insert(n, handle);
-                }
-                Err(mpsc::TryRecvError::Empty) => return Shown::Waiting,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.wait.remove(&n);
-                    self.done.insert(n, None);
-                }
-            }
+        self.collect(ctx);
+        if self.wait.contains_key(&n) {
+            return Shown::Waiting;
         }
         if !self.done.contains_key(&n) {
             // The next frame asks again; a finished thread repaints.

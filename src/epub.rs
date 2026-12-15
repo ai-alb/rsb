@@ -281,7 +281,16 @@ pub fn open(data: &[u8], near: Option<(usize, usize)>) -> Result<Book, &'static 
             // XHTML 1.1 files use this entity without defining it in the file.
             .map(|x| x.replace("&nbsp;", "&#160;"));
         let dir = path.as_deref().and_then(|p| p.rsplit_once('/')).map_or("", |(d, _)| d);
-        match chapter.as_deref().and_then(parse) {
+        // Not well-formed (a bare `&`, an HTML entity): once more with the `&` signs repaired (R52, html reads it as `text/html`).
+        let first = chapter.as_deref().and_then(parse);
+        let fixed: Option<String>;
+        let parsed = if first.is_some() {
+            first
+        } else {
+            fixed = chapter.as_deref().map(crate::entities::repair);
+            fixed.as_deref().and_then(parse)
+        };
+        match parsed {
             Some(doc) => {
                 if let Some(body) = doc.descendants().find(|n| n.tag_name().name() == "body") {
                     let start = book.blocks.len();

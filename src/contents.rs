@@ -21,6 +21,8 @@ pub fn read(opf: &Document, base: &str, text: &dyn Fn(&str) -> Option<String>) -
     let load = |href: &str| {
         let path = resolve(base, href);
         let xml = text(&path)?.replace("&nbsp;", "&#160;");
+        // Not well-formed: once more with the `&` signs repaired (R52).
+        let xml = if parse(&xml).is_some() { xml } else { crate::entities::repair(&xml) };
         Some((path, xml))
     };
     // EPUB 3.

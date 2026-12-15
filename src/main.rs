@@ -13,6 +13,7 @@ mod clauses;
 mod db;
 mod define;
 mod display;
+mod entities;
 mod epub;
 mod fonts;
 mod frame;

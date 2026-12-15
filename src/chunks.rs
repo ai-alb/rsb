@@ -317,8 +317,20 @@ pub fn cut(text: &str) -> Vec<&str> {
 /// Titles and the like that end in a full stop inside a sentence (`Mr.`, `Dr.`).
 const TITLES: [&str; 17] = ["mr", "mrs", "ms", "dr", "prof", "st", "mt", "jr", "sr", "gen", "col", "capt", "lt", "sgt", "rev", "hon", "vs"];
 
+/// Capital words that open a sentence far more often than they follow an abbreviation inside one: after an abbreviation they are a
+/// sentence start (Punkt, Kiss and Strunk 2006, "abbreviation + frequent sentence starter"; `research.md` N28). Own list, lower case.
+const STARTERS: &[&str] = &[
+    "the", "a", "an", "he", "she", "it", "they", "we", "i", "you", "this", "that", "these", "those", "there", "here", "his", "her", "their", "our",
+    "my", "its", "your", "in", "on", "at", "by", "for", "from", "with", "without", "but", "and", "or", "so", "yet", "if", "when", "while", "as",
+    "after", "before", "then", "now", "one", "some", "many", "most", "all", "no", "not", "what", "who", "why", "how", "where", "which", "once",
+    "because", "although", "though", "however", "perhaps", "maybe", "today", "yesterday", "later", "yes", "will", "would", "can", "could",
+];
+
 /// The text before a white space ends in an abbreviation, so the full stop is not a sentence end: a title (`Mr.`), or letters with
-/// full stops (`U.S.`, `e.g.`) when the next word starts in lower case (`the U.S. and the U.K. agreed`).
+/// full stops (`U.S.`, `e.g.`) when the next word starts in lower case (`the U.S. and the U.K. agreed`). Before a capital: initials in a
+/// row (`J. R. R. Tolkien`), and an initial or letters with full stops before a capital word that does not open sentences (`J. Smith`,
+/// `the U.S. Army`); not before `The`, `He`, ... (`in the U.S. The`), and not `I.`. A full stop wrongly kept costs less than one cut in
+/// the middle of a name: the model still says the stop it sees.
 pub fn abbreviation(before: &str, after: &str) -> bool {
     let from = before.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(k, c)| k + c.len_utf8());
     let word = before[from..].trim_start_matches(['"', '\'', '(', '[', '\u{201C}', '\u{2018}']).trim_end_matches(['"', '\'', ')', ']', '\u{201D}', '\u{2019}']);
@@ -327,9 +339,25 @@ pub fn abbreviation(before: &str, after: &str) -> bool {
         return true;
     }
     let parts: Vec<&str> = body.split('.').collect();
-    parts.len() >= 2
-        && parts.iter().all(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic))
-        && after.trim_start().chars().next().is_some_and(char::is_lowercase)
+    if !parts.iter().all(|p| p.chars().count() == 1 && p.chars().all(char::is_alphabetic)) {
+        return false;
+    }
+    let token = after.split_whitespace().next().unwrap_or("").trim_start_matches(['"', '\'', '(', '[', '\u{201C}', '\u{2018}']);
+    let Some(next) = token.chars().next() else { return false };
+    if next.is_lowercase() {
+        return parts.len() >= 2;
+    }
+    // A capital follows: `U.S.`, `e.g.` (letters with full stops), or one capital letter alone that is not `I`.
+    let initial = parts.len() == 1 && body.chars().all(char::is_uppercase) && body != "I";
+    if !next.is_uppercase() || !(parts.len() >= 2 || initial) {
+        return false;
+    }
+    let word: String = token.chars().take_while(|c| c.is_alphabetic()).collect();
+    // Another initial: `J. R. R.`.
+    if word.chars().count() == 1 && token[word.len()..].starts_with('.') {
+        return true;
+    }
+    !STARTERS.contains(&word.to_lowercase().as_str())
 }
 
 /// The sentences of a block: `cut` without the parts that have no letter or digit, except a part of only full stops (`......`).

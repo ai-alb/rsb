@@ -7,7 +7,7 @@
 /// A year follows these: `in 2005`, `since 1990`, `by 2120`. With one of them 1000 to 2999 is a year.
 const BEFORE_YEAR: &[&str] = &["in", "since", "until", "till", "by", "during", "circa", "c", "year", "from", "before", "after", "between", "early", "late", "mid"];
 /// An amount follows these: `about 1500`, `over 2005`.
-const BEFORE_AMOUNT: &[&str] = &["about", "around", "approximately", "roughly", "nearly", "almost", "over", "under", "some", "only", "estimated", "than", "cost", "costs", "paid", "pay", "sold", "earned", "scored", "worth", "plus", "minus"];
+const BEFORE_AMOUNT: &[&str] = &["about", "around", "approximately", "roughly", "nearly", "almost", "over", "under", "some", "only", "estimated", "than", "cost", "costs", "paid", "pay", "sold", "earned", "scored", "worth", "plus", "minus", "against", "versus", "vs"];
 const MONTHS: &[&str] = &[
     "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "jan", "feb", "mar",
     "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
@@ -21,7 +21,12 @@ const UNITS: &[&str] = &[
     "pence", "years", "months", "weeks", "days", "hours", "minutes", "seconds", "miles", "mile", "km", "kilometres", "kilometers", "metres",
     "meters", "feet", "foot", "yards", "inches", "cm", "mm", "kg", "kilograms", "grams", "tons", "tonnes", "lbs", "litres", "liters", "ml",
     "calories", "kcal", "kb", "mb", "gb", "hz", "watts", "volts", "degrees", "percent", "per", "times", "points", "steps", "calls", "cases",
-    "deaths", "ships", "planes", "tanks", "species", "stars", "acres", "hectares", "barrels", "bytes", "views", "likes", "each", "apiece", "more", "fewer", "less", "total",
+    "deaths", "ships", "planes", "tanks", "species", "stars", "acres", "hectares", "barrels", "bytes", "views", "likes", "each", "apiece", "more", "fewer", "less", "total", "vs", "versus",
+];
+/// Letters after four digits that make an amount: `1500m`, `2000kg`. Other letters (`2005b`, a code) leave the number alone.
+const UNIT_SUFFIXES: &[&str] = &[
+    "m", "km", "kg", "cm", "mm", "g", "l", "ml", "kb", "mb", "gb", "tb", "hz", "khz", "mhz", "ghz", "w", "kw", "v", "ft", "lb", "lbs", "oz", "mph", "kph", "kcal",
+    "cal", "k", "bn", "mn",
 ];
 
 /// Words that open a sentence with a time: `In 2005 prices rose`.
@@ -105,9 +110,9 @@ fn amount(c: &[char], start: usize, end: usize) -> bool {
         return false;
     }
     if letters > 0 {
-        // `1990s` and `1500th` stay; `1500m` is an amount.
+        // `1990s` and `1500th` stay; `1500m` is an amount; `2005b` stays.
         let suffix: String = c[end..end + letters].iter().collect();
-        return !matches!(suffix.as_str(), "s" | "st" | "nd" | "rd" | "th");
+        return UNIT_SUFFIXES.contains(&suffix.as_str());
     }
     // `March 12, 2120` is a year.
     if date_before(c, start) {

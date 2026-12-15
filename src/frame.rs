@@ -212,6 +212,9 @@ impl eframe::App for App {
             if self.pronbox.take_copy() {
                 self.scan_words(ui.ctx());
             }
+            if let Some(word) = self.pronbox.take_row_copy() {
+                self.word_copy(ui.ctx(), &word, Some(&word));
+            }
             let words = self.pronbox.uses.take_wanted();
             if !words.is_empty() {
                 self.count_words(ui.ctx(), words);
@@ -416,7 +419,7 @@ impl eframe::App for App {
         if let Some((pick, text)) = self.copy_menu.show(ui.ctx(), &colors) {
             match pick {
                 copymenu::Pick::Copy => ui.ctx().copy_text(text),
-                copymenu::Pick::Llm => self.word_copy(ui.ctx(), &text),
+                copymenu::Pick::Llm => self.word_copy(ui.ctx(), &text, None),
                 copymenu::Pick::Define => {
                     if let Some(url) = define::url(&text) {
                         if let Err(e) = define::open(&url) {

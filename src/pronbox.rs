@@ -5,6 +5,7 @@
 //! them out again. `LLM copy` puts the words to check on the clipboard (`pronscan.rs`). `Import…` adds the rules of a text
 //! file (`pronfile.rs`), asking where a word has another rule there; `Export…` writes the list on show. Under each row: how
 //! often the book has the word, a click goes to the first place. The add key puts the selected word in a new row (`add_word`).
+//! `LLM` on a row copies a prompt for that word only.
 //! Here: the panel's state, reading and writing the list. `merge.rs`: paste, import, export, undo. `draw.rs`: the drawing.
 
 use std::collections::HashSet;
@@ -49,6 +50,10 @@ pub struct PronBox {
     playing: Option<u64>,
     /// A play button was pressed: the word and the first block that has it, or None to stop. The app has the voice.
     play: Option<Option<(String, Option<usize>)>>,
+    /// The `LLM` button of a row was pressed: its word. The app has the book.
+    row_copy: Option<String>,
+    /// That word as words are compared: the next paste may change its rule.
+    asked: Option<String>,
     /// The word from the book to put in a row (`add_word`), until the list is read.
     pending: Option<String>,
     /// How often the book has each word (the line under its row).
@@ -164,6 +169,11 @@ impl PronBox {
         self.playing = None;
     }
 
+    /// A pressed `LLM` button of a row, once.
+    pub fn take_row_copy(&mut self) -> Option<String> {
+        self.row_copy.take()
+    }
+
     /// `LLM copy` was pressed since the last call.
     pub fn take_copy(&mut self) -> bool {
         std::mem::take(&mut self.copy_asked)
@@ -191,6 +201,7 @@ impl PronBox {
                 if let Some(db) = db {
                     pronscan::keep_batch(db, &found.words)?;
                 }
+                self.asked = None;
                 ctx.copy_text(found.prompt);
                 format!("Copied {} of {} words to check. Paste into an LLM, copy its answer, press LLM paste.", found.words.len(), found.total)
             }
@@ -230,6 +241,7 @@ impl PronBox {
         self.undo.clear();
         self.replaced.clear();
         self.differ.clear();
+        self.asked = None;
         self.note.clear();
         let Some(db) = db else { return Ok(()) };
         // Not read: the key stays unset, so that nothing is written over the stored list.

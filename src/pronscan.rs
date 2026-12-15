@@ -352,20 +352,21 @@ fn find(texts: &[(bool, String)], phrase: &[String]) -> (usize, String) {
 }
 
 /// The prompt of one selected word (or up to `MOST_WORDS`): its row has the times and the first sentence of the book.
-fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String]) -> Result<Scan, String> {
+fn one(folder: &Path, texts: &[(bool, String)], phrase: &[String], written: Option<String>) -> Result<Scan, String> {
     let [_dll, _model, _config, gold, silver, _names_model, _names_json, tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
     let (gold, silver) = (read(&gold)?, read(&silver)?);
     let phonemizer = Phonemizer::load(&gold, &silver, &read(&tags)?)?;
     let (count, sentence) = find(texts, phrase);
-    let written = phrase.join(" ");
+    // A row's word goes in as written (`Dr. Wu`), so that the answer finds the row.
+    let written = written.unwrap_or_else(|| phrase.join(" "));
     let found = vec![(name(&written), written, count.max(1), sentence)];
     Ok(Scan { prompt: prompt_for(folder, &phonemizer, &found)?, words: Vec::new(), total: 1 })
 }
 
 impl App {
     /// `LLM copy` of the right-click menu: the selected word, with its sentence in the book, goes on the clipboard as a prompt.
-    pub fn word_copy(&mut self, ctx: &egui::Context, selection: &str) {
+    pub fn word_copy(&mut self, ctx: &egui::Context, selection: &str, written: Option<&str>) {
         let Some(book) = &self.book else { return };
         if book.partial {
             self.message = Some(("Still loading the book.".to_owned(), Instant::now()));
@@ -382,8 +383,9 @@ impl App {
         let texts: Vec<(bool, String)> = self.book.as_ref().map_or_else(Vec::new, |book| book.blocks.iter().map(|b| (b.heading, blank::spoken(book, b))).collect());
         let (send, receive) = mpsc::channel();
         let (ctx, folder) = (ctx.clone(), self.voice.folder());
+        let written = written.map(str::to_owned);
         std::thread::spawn(move || {
-            let _ = send.send(one(&folder, &texts, &phrase));
+            let _ = send.send(one(&folder, &texts, &phrase, written));
             ctx.request_repaint();
         });
         self.word_job = Some(receive);

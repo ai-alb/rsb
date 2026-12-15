@@ -8,9 +8,25 @@ use crate::{pron, pronfile, pronpaste, pronscan};
 use super::{fault, PronBox, Row};
 
 impl PronBox {
-    /// Adds the rules of an LLM answer to the list on show: one line per word, a word that is there already keeps its rule (yours
-    /// wins), a line with a fault (no such sound) is refused. The rows added can be taken out again (`undo_last`). A whole
-    /// answer (with `END`) also marks the other words of the last copy as checked.
+    /// Each word of the rows, as words are compared, with its row and what it says.
+    fn have(&self) -> HashMap<String, (u64, String)> {
+        let mut have = HashMap::new();
+        for row in &self.rows {
+            have.entry(pronscan::name(&row.word)).or_insert_with(|| (row.id, row.said.trim().to_owned()));
+        }
+        have
+    }
+
+    /// Changes what a row says and keeps the old text for the undo. False: the row is gone.
+    fn set_said(&mut self, id: u64, said: String) -> bool {
+        let Some(row) = self.rows.iter_mut().find(|r| r.id == id) else { return false };
+        self.replaced.push((id, std::mem::replace(&mut row.said, said)));
+        true
+    }
+
+    /// Adds the rules of an LLM answer to the list on show: one line per word. A row without "spoken as" is filled. A word
+    /// that has a rule keeps it (yours wins), except the word of a pressed row `LLM` button. A line with a fault is refused.
+    /// `undo_last` takes the answer out again. A whole answer (with `END`) also marks the other words of the last copy as checked.
     pub(super) fn paste(&mut self, text: &str, db: Option<&Db>) -> Result<(), String> {
         if text.trim_start().starts_with(pronscan::HEADER) {
             self.note = "That is the prompt. Copy the answer of the LLM, then press LLM paste.".to_owned();
@@ -25,8 +41,10 @@ impl PronBox {
         // A paste ends the question of an import: its undo must not mix with that of the paste.
         self.differ.clear();
         let answered: HashSet<String> = lines.iter().map(|(word, _)| pronscan::name(word)).collect();
-        let mut have: HashSet<String> = self.rows.iter().map(|r| pronscan::name(&r.word)).collect();
-        let (mut added, mut there, mut refused, mut unsure) = (Vec::new(), 0usize, 0usize, 0usize);
+        let have = self.have();
+        let mut seen = HashSet::new();
+        let (mut add, mut fill, mut change) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut there, mut refused, mut unsure) = (0usize, 0usize, 0usize);
         let mut first: Option<String> = None;
         for (word, said) in lines {
             if pronpaste::unsure(&said) {
@@ -34,7 +52,9 @@ impl PronBox {
                 continue;
             }
             let key = pronscan::name(&word);
-            if have.contains(&key) {
+            let mine = have.get(&key);
+            let open = mine.is_none_or(|(_, now)| now.is_empty() || (self.asked.as_ref() == Some(&key) && *now != said));
+            if !open || seen.contains(&key) {
                 there += 1;
                 continue;
             }
@@ -45,23 +65,36 @@ impl PronBox {
                 }
                 continue;
             }
-            have.insert(key);
-            added.push((word, said));
+            seen.insert(key);
+            match mine {
+                None => add.push((word, said)),
+                Some((id, now)) if now.is_empty() => fill.push((*id, said)),
+                Some((id, _)) => change.push((*id, said)),
+            }
         }
-        let count = added.len();
-        if count > 0 {
+        if self.asked.as_ref().is_some_and(|w| answered.contains(w)) {
+            self.asked = None;
+        }
+        let (count, changed) = (add.len() + fill.len(), change.len());
+        if count + changed > 0 {
             self.undo.clear();
             self.replaced.clear();
             self.imported = false;
-            for (word, said) in added {
+            for (word, said) in add {
                 self.next += 1;
                 self.undo.push(self.next);
                 self.rows.push(Row { id: self.next, word, said });
+            }
+            for (id, said) in fill.into_iter().chain(change) {
+                self.set_said(id, said);
             }
             self.dirty = true;
             self.filter.clear();
         }
         let mut note = format!("Added {count} {}", if count == 1 { "rule" } else { "rules" });
+        if changed > 0 {
+            note.push_str(&format!(", changed {changed}"));
+        }
         if there > 0 {
             note.push_str(&format!(", {there} already there"));
         }
@@ -93,10 +126,7 @@ impl PronBox {
             self.note = "Nothing to add: the file has no lines like word = spoken as.".to_owned();
             return;
         }
-        let mut have: HashMap<String, (u64, String)> = HashMap::new();
-        for row in &self.rows {
-            have.entry(pronscan::name(&row.word)).or_insert_with(|| (row.id, row.said.trim().to_owned()));
-        }
+        let have = self.have();
         let mut seen = HashSet::new();
         let (mut add, mut fill, mut differ) = (Vec::new(), Vec::new(), Vec::new());
         let (mut there, mut refused) = (0usize, 0usize);
@@ -142,9 +172,7 @@ impl PronBox {
                 self.rows.push(Row { id: self.next, word, said });
             }
             for (id, said) in fill {
-                if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
-                    self.replaced.push((id, std::mem::replace(&mut row.said, said)));
-                }
+                self.set_said(id, said);
             }
             self.dirty = true;
             self.filter.clear();
@@ -175,8 +203,7 @@ impl PronBox {
         }
         let mut count = 0usize;
         for (id, said) in std::mem::take(&mut self.differ) {
-            if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
-                self.replaced.push((id, std::mem::replace(&mut row.said, said)));
+            if self.set_said(id, said) {
                 count += 1;
             }
         }

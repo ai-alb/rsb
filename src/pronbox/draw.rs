@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, Stroke, StrokeKind};
 use crate::db::Db;
 use crate::icons::Icons;
 use crate::theme::{self, Colors, ZOOM};
-use crate::{library, pron, pronfile, pronuse, widgets};
+use crate::{library, pron, pronfile, pronscan, pronuse, widgets};
 
 use super::{fault, faults, PronBox, Row};
 
@@ -82,6 +82,8 @@ impl PronBox {
         let (mut editing, mut go) = (None, None);
         // A pressed play button: its row and word.
         let mut say = None;
+        // A pressed `LLM` button: its word.
+        let mut one = None;
         let area = egui::Area::new(egui::Id::unique("pronunciation panel")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(inner);
@@ -118,7 +120,7 @@ impl PronBox {
                 let filter = self.filter.trim().to_lowercase();
                 egui::ScrollArea::vertical().id_salt("pronunciation list").max_height(list).auto_shrink([false, true]).show(ui, |ui| {
                     // Room for the scroll bar is kept, so that the close box is never under it.
-                    let box_width = ((inner - 2.0 * CLOSE - 3.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
+                    let box_width = ((inner - 3.0 * CLOSE - 4.0 * GAP - crate::scroll::BAR_WIDTH - 4.0) / 2.0).max(60.0);
                     for (i, row) in self.rows.iter_mut().enumerate() {
                         let new = self.focus.filter(|f| f.0 == row.id).map(|f| f.1);
                         let shown = filter.is_empty() || new.is_some() || row.word.to_lowercase().contains(&filter) || row.said.to_lowercase().contains(&filter);
@@ -156,6 +158,10 @@ impl PronBox {
                             }
                             typing |= word.has_focus() || said.has_focus() || new.is_some();
                             self.dirty |= word.changed() || said.changed();
+                            let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
+                            if llm(ui, at, egui::Id::unique(("pronunciation llm", row.id)), !row.word.trim().is_empty(), colors) {
+                                one = Some(row.word.clone());
+                            }
                             let (cross, _) = ui.allocate_exact_size(egui::Vec2::splat(CLOSE), egui::Sense::hover());
                             if widgets::close(ui, cross, egui::Id::unique(("pronunciation remove", row.id)), icons, colors.border, colors).clicked() {
                                 remove = Some(row.id);
@@ -247,6 +253,12 @@ impl PronBox {
             }
             ctx.request_repaint();
         }
+        if let Some(word) = one {
+            self.asked = Some(pronscan::name(&word));
+            self.note = format!("LLM paste puts the answer in the row of {}.", word.trim());
+            self.row_copy = Some(word);
+            ctx.request_repaint();
+        }
         if copy {
             self.copy_asked = true;
             ctx.request_repaint();
@@ -310,6 +322,23 @@ impl PronBox {
         }
         Ok(saved)
     }
+}
+
+/// The `LLM` box of a row, as the play box: a prompt for this word only. Dim and dead without a word. True when clicked.
+fn llm(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, ready: bool, colors: &Colors) -> bool {
+    let sense = if ready { egui::Sense::click() } else { egui::Sense::hover() };
+    let response = ui.interact(rect, id, sense);
+    let (edge, ink) = if !ready {
+        (colors.border, colors.fg.gamma_multiply(0.35))
+    } else if response.hovered() {
+        (theme::ACCENT, theme::ACCENT)
+    } else {
+        (colors.border, colors.fg)
+    };
+    ui.painter().rect(rect, RADIUS, Color32::TRANSPARENT, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let galley = widgets::text(ui, "LLM", widgets::font(10.0 * ZOOM), rect.width(), 1);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    response.clicked()
 }
 
 /// A button that cannot be pressed now: as `widgets::button`, dim, and no colour change under the pointer.

@@ -15,6 +15,38 @@ fn bare(raw: &str) -> String {
     }
 }
 
+/// Spellings of sounds that LLMs write, and the voice's own letters for them. Longest first. None of the left sides is in the
+/// British dictionaries, except `tʃ` (83 of 198000 sounds, across a syllable), so no sound of the voice is changed by mistake.
+const SWAPS: [(&str, &str); 17] = [
+    ("əʊ", "Q"),
+    ("oʊ", "Q"),
+    ("eɪ", "A"),
+    ("aɪ", "I"),
+    ("aʊ", "W"),
+    ("ɔɪ", "Y"),
+    ("eə", "ɛː"),
+    ("ɛə", "ɛː"),
+    ("dʒ", "ʤ"),
+    ("tʃ", "ʧ"),
+    ("g", "ɡ"),
+    ("r", "ɹ"),
+    (":", "ː"),
+    ("'", "ˈ"),
+    ("\u{2019}", "ˈ"),
+    ("e", "ɛ"),
+    ("æ", "a"),
+];
+
+/// The sounds between the slashes of `said` in the voice's own letters (`əʊ` is `Q`). A respelling stays as it is.
+fn voice_letters(said: &str) -> String {
+    let Some(inner) = said.strip_prefix('/').and_then(|s| s.strip_suffix('/')) else { return said.to_owned() };
+    let mut out = inner.to_owned();
+    for (from, to) in SWAPS {
+        out = out.replace(from, to);
+    }
+    format!("/{out}/")
+}
+
 fn is_end(line: &str) -> bool {
     line.trim_end_matches('.').eq_ignore_ascii_case("end")
 }
@@ -32,7 +64,7 @@ pub fn answer_lines(text: &str) -> Vec<(String, String)> {
         if line.is_empty() || is_end(&line) {
             continue;
         }
-        out.extend(pron::parse(&line));
+        out.extend(pron::parse(&line).into_iter().map(|(word, said)| (word, voice_letters(&said))));
     }
     out
 }

@@ -25,8 +25,6 @@ const CHECKED: &str = "pron_checked";
 const BATCH: &str = "pron_batch";
 /// The first line of the prompt: a paste that starts with it is the prompt itself, not an answer.
 pub const HEADER: &str = "rsbk pronunciation check";
-/// The sounds of the British dictionaries: the ones the prompt allows, if the voice has them.
-const SOUNDS: &str = "bdfhjklmnpstvwzðŋɡɹʃʒʤʧθAIQWYaiuɑɒɔəɛɜɪʊʌᵊːˈˌ";
 
 const TITLES: [&str; 6] = ["Mr", "Mrs", "Ms", "Dr", "Prof", "St"];
 
@@ -219,30 +217,38 @@ fn answered(phonemizer: &Phonemizer, word: &str) -> bool {
     phonemizer.knows(word) || (word.contains('-') && word.split('-').all(|p| phonemizer.knows(p)))
 }
 
+/// The rules of the prompt, after its first line (`HEADER`). The symbols are the ones the British dictionaries and the voice share
+/// (checked against `gb_gold.json`, `gb_silver.json` and the `config.json` vocab, 2026-12-15).
+const RULES: &str = "\
+A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly. Each has: how often it \
+comes in the book, the sounds the voice uses now (its guess) and a sentence from the book.\n\
+Decide how each word is really said (British English; a name as its owner says it, as near as the symbols allow) and compare \
+it with the guess.\n\n\
+ANSWER\n\
+- Answer only for the words whose guess is wrong. Leave out the right ones, and the ones you cannot tell.\n\
+- One line per word, all in one code block, nothing else:\n\
+Word = /sounds/\n\
+- Write the word exactly as listed. Write the sounds with the symbols below only: never eɪ aɪ əʊ aʊ ɔɪ, never plain g, r or e.\n\
+- The last line of the code block is END. Write END even when no guess is wrong.\n\n\
+SYMBOLS\n\
+Consonants: b d f h j k l m n p s t v w z ð ŋ ɡ ɹ ʃ ʒ θ. j is y in yes. ɹ is r. ɡ is g (this special letter). \
+ʤ is j in judge. ʧ is ch in chat.\n\
+Short vowels: ɪ kit, ɛ dress, a trap, ɒ lot, ʌ strut, ʊ foot, ə about, ᵊ a very short schwa (bottle), i the end of happy, \
+u the vowel of influence.\n\
+Long vowels: iː fleece, uː goose, ɑː palm, ɔː thought, ɜː nurse, ɛː square.\n\
+Diphthongs: A face, I price, Q goat, W mouth, Y boy, ɪə near, ʊə cure.\n\
+Stress: ˈ goes before the stressed vowel, ˌ before a vowel with second stress. No other marks. No spaces unless the word is \
+several words.\n\
+Example: Jiho = /ʤˈiːhQ/\n\n\
+Words (word | times | guess | sentence):\n";
+
 /// The prompt for an LLM: its rules, then one row (word | times | guess | sentence) for each of `found` (key, word as written,
 /// times, sentence).
 fn prompt_for(folder: &Path, phonemizer: &Phonemizer, found: &[(String, String, usize, String)]) -> Result<String, String> {
-    let [dll, _model, config, _gold, _silver, names_model, names_json, _tags] = voice::FILES.map(|file| folder.join(file));
+    let [dll, _model, _config, _gold, _silver, names_model, names_json, _tags] = voice::FILES.map(|file| folder.join(file));
     let read = |file: &Path| std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
-    let Json::Obj(mut config) = g2p::read(&read(&config)?) else { return Err("config.json is not readable".to_owned()) };
-    let Some(Json::Obj(vocab)) = config.remove("vocab") else { return Err("config.json has no vocab".to_owned()) };
-    let allowed: Vec<String> = SOUNDS.chars().map(String::from).filter(|s| vocab.contains_key(s)).collect();
     let mut names = Names::load(voice::environment(&dll)?, &names_model, &read(&names_json)?)?;
-    let mut prompt = format!(
-        "{HEADER}\n\
-         A British English text-to-speech voice reads a book. Below are words from it that it may say wrongly: how often each \
-         comes, the sounds the voice will guess, and a sentence from the book.\n\
-         Work out how each word is really said (British English; a name as its owner says it, as near as these sounds allow).\n\
-         Answer only for the words whose guess is wrong, one per line, in a code block, nothing else:\n\
-         Word = /sounds/\n\
-         Write the word as listed. After the last one write a line with only END. Write END even when no guess is wrong.\n\
-         Use only these symbols: {}\n\
-         A as in face, I as in price, Q as in goat, W as in mouth, Y as in boy, a as in trap, ɑː as in palm, ɒ as in lot, \
-         ɔː as in thought, ɜː as in nurse, ʤ as in judge, ʧ as in chat, ɹ is r, ᵊ is a very short schwa. ˈ goes before the \
-         stressed vowel, ˌ before a vowel with second stress.\n\n\
-         Words (word | times | guess | sentence):\n",
-        allowed.join(" ")
-    );
+    let mut prompt = format!("{HEADER}\n{RULES}");
     for (_, written, count, example) in found {
         let guess = phonemizer.phonemize(written, &[], Some(&mut names));
         prompt.push_str(&format!("{written} | {count} | /{}/ | {example}\n", guess.trim()));
